@@ -29,8 +29,11 @@ def envelope_head(size: int) -> bytes:
     return struct.pack(">I4s", size, ENVELOPE_TYPE)
 
 
-def envelope_crc(content: bytes) -> bytes:
-    return struct.pack(">I", zlib.crc32(content, zlib.crc32(ENVELOPE_TYPE)))
+def envelope_crc(blocks: List[memoryview]) -> bytes:
+    crc = zlib.crc32(ENVELOPE_TYPE)
+    for block in blocks:
+        crc = zlib.crc32(block, crc)
+    return struct.pack(">I", crc)
 
 
 class PNG(Format):

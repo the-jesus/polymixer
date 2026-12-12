@@ -103,8 +103,8 @@ FillHint(at=0, size=64, filler="random")       # filler for what stays free
 - Many small chunks fill gaps better than one large one.
 - A chunk keeps its size. If a number is known only later, reserve room for it
   (`Chunk(bytes(8), ...)`) and patch it.
-- Large files: pass slices of a `memoryview` onto an `mmap`, as `zip.py` does,
-  instead of reading everything.
+- Large files: use `map_file(path)` from `polymixer.files` instead of reading
+  everything, and pass slices of it as chunk data.
 - `tag=` is yours, e.g. to remember which object a chunk contains.
 
 ## 4. Correcting offsets and checksums
@@ -116,7 +116,7 @@ In `finalize(layout)`:
 | `layout.position(chunk)` | where a chunk ended up |
 | `layout.size` | size of the output |
 | `chunk.patch(offset, data)` | overwrite bytes *within* one of your chunks |
-| `layout.bytes(begin, end)` | read the output |
+| `layout.bytes(begin, end)` | read the output (`layout.blocks` for large ranges, in pieces) |
 | `layout.watch(begin, end, callback)` | compute over bytes that are not yours |
 
 Other modules patch their chunks too, in no particular order. So you may not
@@ -161,7 +161,7 @@ class WAV(Format):
 
 - `open` reserves the head. `head(size)` builds it as soon as the size of the
   content is known. If the block ends with a checksum, add `tail_size` and
-  `tail(content)`; `finalize` keeps it up to date (see `png.py`).
+  `tail(blocks)`, which gets the content in pieces; `finalize` keeps it up to date (see `png.py`).
 - `wrap(layout)` runs after `chunks()` of *all* modules has been placed.
   `close` measures the foreign bytes there, and your own remaining blocks
   follow at `envelope.end`.

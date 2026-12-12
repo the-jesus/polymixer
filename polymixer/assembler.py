@@ -1,4 +1,4 @@
-"""Turns the chunks produced by modules into the final output bytes.
+"""Turns the chunks produced by modules into the final output.
 
 The pipeline is:
 
@@ -28,7 +28,7 @@ The pipeline is:
    the default one);
 8. :meth:`Format.finalize` for every format, then let the watchers settle
    (see :mod:`polymixer.layout`);
-9. render everything into one contiguous byte string.
+9. hand out the finished layout, whose blocks are the output.
 
 Gaps are filled *before* finalizing on purpose: a re-salt handler reads the
 gap bytes that landed where its salt belongs.
@@ -52,6 +52,12 @@ class Assembler:
         self._fillers: Dict[str, Filler] = {}
 
     def assemble(self, modules: Iterable[Format]) -> bytes:
+        """The output as one byte string; for large files use :meth:`build`."""
+        layout = self.build(modules)
+        return layout.bytes(0, layout.size)
+
+    def build(self, modules: Iterable[Format]) -> Layout:
+        """The finished layout. Without gaps: its chunks cover ``[0, size)``."""
         modules = list(modules)
         layout = self.layout = Layout()
 
@@ -80,7 +86,7 @@ class Assembler:
             layout.run(module, module.finalize, layout)
         layout.settle()
 
-        return self._render(layout)
+        return layout
 
     # -- placement ----------------------------------------------------------
 
@@ -162,13 +168,6 @@ class Assembler:
             else:
                 segments.append((start, stop, filler))
         return segments
-
-    # -- output -------------------------------------------------------------
-
-    @staticmethod
-    def _render(layout: Layout) -> bytes:
-        # After _fill_gaps the chunks cover [0, size) without holes.
-        return layout.bytes(0, layout.size)
 
     # -- helpers ------------------------------------------------------------
 

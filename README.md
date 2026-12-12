@@ -94,7 +94,6 @@ doubles as the ZIP archive comment.
 - ZIP64 archives work as input: entries from 4 GiB on and more than 65534 of
   them. The output uses ZIP64 exactly where it is needed, which may also be
   because the other formats push the ZIP beyond 4 GiB.
-- The output is assembled in memory, so large files need as much RAM.
 - 7-Zip looks for the start of an archive only near the beginning of the file.
   If the first ZIP entry comes many megabytes later, it does not recognise the
   file; `unzip`, Python and others, which start from the end, do.
@@ -102,6 +101,13 @@ doubles as the ZIP archive comment.
 ## WAV notes
 - Classic WAV files up to 4 GiB in total, with any sample format. RF64 is not
   supported.
+
+## Large files
+Input files are mapped instead of loaded (all but PDF and PNG), and the output
+is written piece by piece, so a container of many gigabytes needs little memory.
+The output goes to a temporary file in the same directory first and replaces an
+existing file only when it is complete. It may therefore have the same name as
+an input.
 
 ## Encrypted container notes
 - The header of a hidden volume (512 bytes at 64 KiB) is always carried over:
@@ -237,7 +243,8 @@ The core is the `polymixer` package:
 - `chunk.py` — `Chunk` (fixed, window, after) and `FillHint`.
 - `layout.py` — placement, and the modules' view: positions, bytes, watches.
 - `assembler.py` — the placement (one or more rounds, see "Sequential
-  formats" above) → gap-fill → finalize → render pipeline.
+  formats" above) → gap-fill → finalize pipeline.
+- `files.py` — mapping inputs, writing the output.
 - `fillers.py` — gap-filling strategies (`zero`, `random`).
 
 The module system is still being reworked; see `doc/module-system.md` for the

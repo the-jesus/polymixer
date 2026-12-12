@@ -11,12 +11,12 @@ its value is set to all ones, and the real value goes elsewhere:
   through a *locator* right before the classic record.
 """
 
-import mmap
 import struct
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from polymixer.chunk import Chunk
+from polymixer.files import map_file
 from polymixer.layout import Layout
 from polymixer.module import Format, Options
 
@@ -241,12 +241,7 @@ class ZIP(Format):
         self.others_done = False
 
     def chunks(self) -> List[Chunk]:
-        with open(self.opts.file, "rb") as handle:
-            try:
-                data = memoryview(mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_COPY))
-            except ValueError:
-                raise ValueError(f"{self.opts.file} is empty")
-
+        data = map_file(self.opts.file)
         self.source = read_directory(data)
         pos = self.source.offset
         for index in range(self.source.entries):

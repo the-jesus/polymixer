@@ -26,7 +26,7 @@ class Boxes(Format):
 
     def chunks(self):
         self.envelope = Envelope.open(self, at=1, head_size=2, head=lambda size: struct.pack(">H", size),
-                                      tail_size=1, tail=lambda data: bytes([sum(data) % 256]), **self.limits)
+                                      tail_size=1, tail=lambda blocks: bytes([sum(map(sum, blocks)) % 256]), **self.limits)
         return [Chunk(b"S", at=0), self.envelope.head]
 
     def wrap(self, layout):

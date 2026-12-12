@@ -1,7 +1,7 @@
-import mmap
 from typing import List
 
 from polymixer.chunk import Chunk
+from polymixer.files import map_file
 from polymixer.module import Format, Options
 
 
@@ -27,9 +27,8 @@ class Ext2(Format):
 
     def chunks(self) -> List[Chunk]:
         badblocks_lib = self.deps.badblocks
-        with open(self.opts.file, "rb") as handle:
-            data = memoryview(mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_COPY))
-            filesize = len(data)
+        data = map_file(self.opts.file)
+        filesize = len(data)
 
         if self.opts.badblocks_file:
             blocksize = self.opts.blocksize

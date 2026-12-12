@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 201 tests
+python -m pytest              # 205 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -99,7 +99,9 @@ own blocks in between" (section 8, point 3) is not built; neither needs it.
   designed. `tests/test_assembler.py` still uses them directly to assert
   core placement behaviour, so they stay; worth revisiting whether modules
   still need them once a second sequential format exists.
-- The output is assembled in memory, so large containers need as much RAM.
+- Gaps between chunks are filled in memory. This only matters if a container
+  has gigabytes of bad blocks.
+- The sizes in PDF xref sections limit a file with a PDF in it to 4 GiB.
 
 ## Samples (`samples/`)
 

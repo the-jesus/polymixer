@@ -5,7 +5,7 @@ Placement (used by the assembler): :meth:`Layout.place`,
 :meth:`Layout.resolve_end_chunks`.
 
 The view a module gets in ``finalize`` and in watch callbacks:
-:meth:`position`, :attr:`size`, :meth:`bytes`, :meth:`chunks`,
+:meth:`position`, :attr:`size`, :meth:`bytes`, :meth:`blocks`, :meth:`chunks`,
 :meth:`foreign_extent` and :meth:`watch`. ``wrap()`` gets the same view
 plus :meth:`run_again`.
 
@@ -191,7 +191,12 @@ class Layout:
         return min(i.begin for i in foreign), max(i.end for i in foreign)
 
     def bytes(self, begin: int, end: int) -> bytes:
-        """The final bytes in ``[begin, end)``.
+        """The final bytes in ``[begin, end)``, see :meth:`blocks`."""
+        return b"".join(self.blocks(begin, end))
+
+    def blocks(self, begin: int, end: int) -> List[memoryview]:
+        """The final bytes in ``[begin, end)``, piece by piece, without
+        copying them. Better than :meth:`bytes` for large ranges.
 
         Inside ``finalize`` and watch callbacks, a module may read foreign
         bytes only within ranges it watches -- otherwise it could compute
@@ -202,12 +207,10 @@ class Layout:
         if self._current is not None:
             self._check_readable(begin, end)
 
-        blocks = []
-        for interval in sorted(self.tree.overlap(begin, end)):
-            chunk = interval.data
-            lo, hi = max(begin, interval.begin), min(end, interval.end)
-            blocks.append(bytes(chunk.data[lo - interval.begin:hi - interval.begin]))
-        return b"".join(blocks)
+        return [
+            interval.data.data[max(begin - interval.begin, 0):end - interval.begin]
+            for interval in sorted(self.tree.overlap(begin, end))
+        ]
 
     def _check_readable(self, begin: int, end: int) -> None:
         module = self._current

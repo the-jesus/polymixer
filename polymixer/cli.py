@@ -9,6 +9,7 @@ import sys
 from typing import List, Tuple
 
 from polymixer.assembler import Assembler
+from polymixer.files import write_file
 from polymixer.fillers import available as available_fillers, get_filler
 from polymixer.loader import Loader, default_paths
 from polymixer.module import Format, Library, Module, Options
@@ -93,9 +94,8 @@ def parse_args(argv=None) -> Tuple[argparse.Namespace, List[Module]]:
 def run(argv=None) -> int:
     args, formats = parse_args(argv)
 
-    output = Assembler(filler=get_filler(args.fill)).assemble(formats)
-    with open(args.output, "wb") as handle:
-        handle.write(output)
+    layout = Assembler(filler=get_filler(args.fill)).build(formats)
+    write_file(args.output, layout.blocks(0, layout.size))
 
     for module in formats:
         module.written(args.output)

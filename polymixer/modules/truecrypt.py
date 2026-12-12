@@ -1,4 +1,3 @@
-import mmap
 import struct
 from hashlib import pbkdf2_hmac
 from typing import List, Tuple, Union
@@ -7,6 +6,7 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from polymixer.chunk import Chunk, FillHint
+from polymixer.files import map_file
 from polymixer.layout import Layout
 from polymixer.module import Format, Options
 
@@ -101,8 +101,7 @@ class TrueCrypt(Format):
 
     def chunks(self) -> List[Union[Chunk, FillHint]]:
         badblocks_lib = self.deps.badblocks
-        with open(self.opts.file, "rb") as handle:
-            data = memoryview(mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_COPY))
+        data = map_file(self.opts.file)
         image_size = len(data)
 
         chunks: List[Union[Chunk, FillHint]] = []

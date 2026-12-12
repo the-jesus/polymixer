@@ -34,7 +34,7 @@ class OpenEnvelope:
     """One envelope of ``owner``; made by :meth:`Envelope.open`."""
 
     def __init__(self, owner: Format, at: int, head_size: int, head: Callable[[int], bytes],
-                 tail_size: int, tail: Optional[Callable[[bytes], bytes]],
+                 tail_size: int, tail: Optional[Callable[[List[memoryview]], bytes]],
                  max_content: Optional[int], multiple: int):
         self.owner = owner
         self._make_head = head
@@ -90,7 +90,7 @@ class OpenEnvelope:
             layout.watch(self.content_begin, self.content_end, self._update_tail)
 
     def _update_tail(self, layout: Layout) -> None:
-        self._tail.patch(0, self._make_tail(layout.bytes(self.content_begin, self.content_end)))
+        self._tail.patch(0, self._make_tail(layout.blocks(self.content_begin, self.content_end)))
 
 
 class Envelope(Library):
@@ -98,13 +98,14 @@ class Envelope(Library):
 
     @staticmethod
     def open(owner: Format, at: int, head_size: int, head: Callable[[int], bytes],
-             tail_size: int = 0, tail: Callable[[bytes], bytes] = None,
+             tail_size: int = 0, tail: Callable[[List[memoryview]], bytes] = None,
              max_content: int = None, multiple: int = 1) -> OpenEnvelope:
         """Start an envelope of ``owner`` with its head at ``at``.
 
         ``head(size)`` returns the ``head_size`` bytes in front of ``size``
-        bytes of content, ``tail(content)`` the ``tail_size`` bytes behind it
-        (a checksum). ``max_content`` is the format's limit; the content's
+        bytes of content, ``tail(blocks)`` the ``tail_size`` bytes behind it
+        (a checksum); ``blocks`` is the content in pieces, as it can be large.
+        ``max_content`` is the format's limit; the content's
         size is rounded up to a multiple of ``multiple``.
         """
         return OpenEnvelope(owner, at, head_size, head, tail_size, tail, max_content, multiple)

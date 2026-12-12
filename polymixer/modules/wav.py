@@ -14,6 +14,7 @@ import struct
 from typing import List
 
 from polymixer.chunk import Chunk
+from polymixer.files import map_file
 from polymixer.layout import Layout
 from polymixer.module import Format, Options
 
@@ -31,8 +32,7 @@ class WAV(Format):
         opts.add("file", required=True, metavar="FILE", help="Source WAV file.")
 
     def chunks(self) -> List[Chunk]:
-        with open(self.opts.file, "rb") as handle:
-            data = handle.read()
+        data = map_file(self.opts.file)
 
         self.rest = self._audio_chunks(data)
         self.header = Chunk(data[:RIFF_HEADER_SIZE], at=0)
@@ -44,7 +44,7 @@ class WAV(Format):
         )
         return [self.header, self.envelope.head]
 
-    def _audio_chunks(self, data: bytes) -> bytes:
+    def _audio_chunks(self, data: memoryview) -> List[bytes]:
         """The chunks of the source, checked so that we do not hide a broken one."""
         path = self.opts.file
         if len(data) < RIFF_HEADER_SIZE or data[0:4] != b"RIFF" or data[8:12] != b"WAVE":
@@ -62,12 +62,15 @@ class WAV(Format):
         if b"fmt " not in kinds or b"data" not in kinds:
             raise Exception(f"{path}: no 'fmt ' or 'data' chunk found")
         rest = data[RIFF_HEADER_SIZE:pos]
-        return rest + bytes(len(rest) % 2)  # some writers forget the last padding byte
+        padding = bytes(len(rest) % 2)  # some writers forget the last one
+        return [rest, padding]
 
     def wrap(self, layout: Layout) -> List[Chunk]:
         tail = self.envelope.close(layout)
-        size = self.envelope.end + len(self.rest) - 8
+        rest = Chunk(self.rest[0], at=self.envelope.end)
+        padding = Chunk(self.rest[1], at=self.envelope.end + rest.size)
+        size = self.envelope.end + rest.size + padding.size - 8
         if size > MAX_SIZE:
             raise Exception("wav: the file would exceed the format's limit of 4 GiB")
         self.header.patch(4, struct.pack("<I", size))
-        return [*tail, Chunk(self.rest, at=self.envelope.end)]
+        return [*tail, rest, padding]

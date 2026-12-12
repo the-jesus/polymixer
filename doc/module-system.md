@@ -289,7 +289,7 @@ class PNG(Format):
         self.envelope = self.deps.envelope.open(
             self, at=ihdr_end,
             head_size=8, head=lambda size: struct.pack(">I4s", size, b"prIv"),
-            tail_size=4, tail=lambda content: ...,      # the CRC
+            tail_size=4, tail=lambda blocks: ...,       # the CRC
             max_content=2**31 - 1,
         )
         return [own_start, self.envelope.head]
