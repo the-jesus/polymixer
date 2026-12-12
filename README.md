@@ -226,6 +226,7 @@ programs for each format, read-only and without root:
 |---|---|
 | `check-zip.sh FILE [-l]` | `zip -T`, `unzip -t` (`-l`: list the entries) |
 | `check-pdf.sh FILE` | qpdf, Poppler, MuPDF and Ghostscript |
+| `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-ext2.sh FILE` | `fsck.ext2 -n`, `debugfs` (lists the root directory) |
 
