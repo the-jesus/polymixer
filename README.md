@@ -110,6 +110,17 @@ doubles as the ZIP archive comment.
 - Classic WAV files up to 4 GiB in total, with any sample format. RF64 is not
   supported.
 
+## WebP notes
+- Lossy, lossless, transparent and animated images. The simple kind of file
+  becomes an extended one, because only that has room for other data; the image
+  itself stays the same.
+
+## AVI notes
+- With any codec, also files of more than 1 GiB (OpenDML). The data of the other
+  formats can be up to 4 GiB.
+- Interrupted recordings need to be repaired first:
+  `ffmpeg -i in.avi -c copy out.avi`.
+
 ## MP4 notes
 - Besides MP4, the same module takes MOV, M4A, M4V and 3GP files, with the index
   (`moov`) at either end, and fragmented ones (DASH). Not supported are tracks
@@ -262,7 +273,7 @@ There are two kinds of modules:
 - **Formats** contribute chunks to the output: `zip`, `pdf`, `truecrypt`
   (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `fs` (images of
   ext2/3/4, FAT, exFAT, NTFS and other filesystems, using their bad blocks), `shell`, `wav` (wraps the
-  foreign bytes in a `JUNK` chunk right after the RIFF header), `mp4` (the same
+  foreign bytes in a `JUNK` chunk right after the RIFF header), `webp` and `avi` (similar), `mp4` (the same
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
   (databases; the other formats are in free pages), `tar` (in members that the
@@ -273,11 +284,11 @@ There are two kinds of modules:
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
   the whole 512-byte header there; `shell`, whose shebang must be the first
-  bytes of the file) cannot share it with the start of a PNG, WAV, MP4 or MKV file; `--truecrypt-new-salt`
+  bytes of the file) cannot share it with the start of a PNG, WAV, WebP, AVI, MP4 or MKV file; `--truecrypt-new-salt`
   only reserves bytes 0-63 as a hint, not a real chunk, so their start
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
-  `badblocks`, `envelope`.
+  `badblocks`, `envelope`, `riff`.
 
 `doc/writing-modules.md` is a step-by-step guide to writing your own module.
 
@@ -324,7 +335,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, WAV, MP4, MKV, tar, zstd, and -- not yet implemented -- JPEG): a
+*sequential* (PNG, WAV, WebP, AVI, MP4, MKV, tar, zstd, and -- not yet implemented -- JPEG): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
@@ -394,6 +405,7 @@ programs for each format, read-only and without root:
 |---|---|
 | `check-zip.sh FILE [-l]` | `zip -T`, `unzip -t` (`-l`: list the entries) |
 | `check-pdf.sh FILE [TEXT] [PASSWORD]` | qpdf, Poppler, MuPDF and Ghostscript |
+| `check-riff.sh FILE` | WAV, WebP, AVI: every chunk, FFmpeg |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
 | `check-tiff.sh FILE` | `tiffinfo`: list the pages, decode all of them |

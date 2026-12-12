@@ -7,7 +7,7 @@ it keeps the chain intact::
 
     [own start] [head] foreign bytes, gaps, ... [tail] [own remaining blocks]
 
-A format module uses it like this (``png.py`` and ``wav.py`` are complete
+A format module uses it like this (``png.py`` and ``riff.py`` are complete
 examples, ``mp4.py`` a larger one)::
 
     requires = ("envelope",)
