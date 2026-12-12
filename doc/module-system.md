@@ -35,6 +35,7 @@ polymixer/modules/      bundled modules
   fs.py
   iso.py
   sqlite.py
+  tar.py
   shell.py
   png.py
   wav.py
@@ -311,10 +312,10 @@ class PNG(Format):
 | Find foreign regions, merge them, create head/tail chunks, fill in lengths, keep checksums current | library module `envelope` |
 | Second placement round, `before=` / `after=`, `watch` / `patch` | core |
 
-The library (`polymixer/modules/envelope.py`) is used by `png`, `wav`, `mp4` and
-`mkv`. `close` makes one envelope that spans all foreign bytes; `spread` makes
-several, with the format's own blocks in the gaps between (point 3). `mkv` and
-the stealth mode of `pdf` use `spread`. `png` and `wav` could as well, but their main block (all
+The library (`polymixer/modules/envelope.py`) is used by `png`, `wav`, `mp4`,
+`mkv`, `tar` and the stealth mode of `pdf`. `close` makes one envelope that spans all foreign bytes; `spread` makes
+several, with the format's own blocks in the gaps between (point 3). The last
+three use `spread`. `png` and `wav` could as well, but their main block (all
 `IDAT` chunks, `data`) cannot be divided and seldom fits into a gap. For `mp4`,
 the offset tables would have to follow each block.
 

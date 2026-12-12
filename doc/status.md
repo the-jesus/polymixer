@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 392 tests
+python -m pytest              # 410 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -24,7 +24,6 @@ In order of priority:
 2. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
    a cascade cannot be re-salted; the native code only knows AES-XTS.
 3. **New formats.** Tried by hand with random foreign bytes, best first:
-   - **tar**: foreign bytes as a member; its header collides with TrueCrypt's.
    - **ELF** (not tried): the ELF64 header is as large as the TrueCrypt salt.
      Aligned chunks (`align=`) exist in the core.
 
@@ -112,6 +111,7 @@ The encrypted containers use the password **`test`**.
 | `sample.webm` | one second of VP8 (96x64) and Opus |
 | `sample.iso` | Rock Ridge, Joliet, deep directories, hard links; its boot sector prints "polymixer boots" |
 | `sample.sqlite` | tables with and without rowid, an index, overflow pages, free pages; 1024-byte pages |
+| `sample.tar` | pax format; directory, links, a long name, an empty file |
 | `sample.sh` | input for the shell module; prints a greeting |
 
 ## Other directories

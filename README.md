@@ -165,6 +165,16 @@ doubles as the ZIP archive comment.
 - Close the database first: changes that are still in a `-wal` or `-journal`
   file are reported as an error.
 
+## tar notes
+- The other formats are in additional members. They have the header of the last
+  regular file, which replaces them when the archive is extracted, so only the
+  original files are left. `tar -t` does list them, as a file that appears more
+  than once.
+- `--tar-name NAME` gives them a name of their own instead.
+- Not compressed archives only: unpack `.tar.gz` and the like first.
+- Fits together with ZIP, PDF, ISO and ext2/3/4, but not with TrueCrypt, whose
+  header is where the first tar header has to be.
+
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output
 is written piece by piece, so a container of many gigabytes needs little memory.
@@ -213,7 +223,8 @@ There are two kinds of modules:
   foreign bytes in a `JUNK` chunk right after the RIFF header), `mp4` (the same
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
-  (databases; the other formats are in free pages), `png` (wraps
+  (databases; the other formats are in free pages), `tar` (in members that the
+  last file overwrites), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
@@ -270,7 +281,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, WAV, MP4, MKV, and -- not yet implemented -- JPEG): a
+*sequential* (PNG, WAV, MP4, MKV, tar, and -- not yet implemented -- JPEG): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
@@ -342,6 +353,7 @@ programs for each format, read-only and without root:
 | `check-pdf.sh FILE [TEXT] [PASSWORD]` | qpdf, Poppler, MuPDF and Ghostscript |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
+| `check-tar.sh FILE` | `tar` and `bsdtar` (extract everything and compare) |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
 | `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n`; exFAT: `fsck.exfat -n`; NTFS: `ntfsfix -n` |
