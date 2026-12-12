@@ -69,7 +69,8 @@ class TrueCrypt(Format):
 
     * placing the encrypted data region while skipping bad filesystem blocks
       (so foreign content can live in those blocks). With the password they
-      are read from the encrypted filesystem itself (ext2/3/4, FAT), otherwise
+      are read from the encrypted filesystem itself (ext2/3/4, FAT,
+      exFAT, NTFS), otherwise
       from ``--truecrypt-badblocks-file``;
     * ``--truecrypt-new-salt``: re-encrypt the volume header with whatever salt
       ends up in the first 64 bytes of the output, keeping the same password.
@@ -91,7 +92,7 @@ class TrueCrypt(Format):
                                   "bad blocks from the filesystem inside.")
         self.deps.badblocks.add_options(opts, what="the filesystem inside the container",
                                         note=" Default: with --truecrypt-password, read them from that "
-                                             "filesystem (ext2/3/4, FAT).")
+                                             "filesystem (ext2/3/4, FAT, exFAT, NTFS).")
 
     def setup(self) -> None:
         self.header_chunk = None

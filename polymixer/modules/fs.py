@@ -6,15 +6,15 @@ from polymixer.module import Format, Options
 
 
 class FS(Format):
-    """Filesystem image (ext2/3/4, FAT, ...); bad blocks stay free for other formats.
+    """Filesystem image (ext2/3/4, FAT, exFAT, NTFS, ...); bad blocks stay free for other formats.
 
     The real filesystem data is pinned to every good block; the blocks the
     filesystem believes are unusable are left as gaps, free for another
     module's payload. ``fsck`` never touches the bad blocks, so whatever ends
     up there is invisible to the filesystem.
 
-    The bad blocks of ext2/3/4 and FAT12/16/32 images are read from the image
-    itself. ``--fs-badblocks-file`` replaces that list; with it, any
+    The bad blocks of ext2/3/4, FAT12/16/32, exFAT and NTFS images are read from
+    the image itself. ``--fs-badblocks-file`` replaces that list; with it, any
     block-based image works whose list uses the usual 0-based numbering.
 
     ext2/3/4 also leave the first 1024 bytes to a boot loader. If there is
@@ -27,7 +27,7 @@ class FS(Format):
     def options(self, opts: Options) -> None:
         opts.add("file", required=True, metavar="FILE", help="Source filesystem image.")
         self.deps.badblocks.add_options(opts, what="the filesystem",
-                                        note=" Default: read them from the image (ext2/3/4, FAT).")
+                                        note=" Default: read them from the image (ext2/3/4, FAT, exFAT, NTFS).")
 
     def chunks(self) -> List[Chunk]:
         badblocks_lib = self.deps.badblocks
@@ -50,9 +50,9 @@ class FS(Format):
                 chunks.append(Chunk(data[begin:end], at=begin))
 
         # A trailing partial block (filesize not a multiple of blocksize) is
-        # good data too, unless the final full block was marked bad.
+        # good data too, e.g. the copy of the boot sector in NTFS.
         tail_start = total_blocks * blocksize
-        if tail_start < filesize and (total_blocks - 1) not in set(badblocks):
+        if tail_start < filesize:
             chunks.append(Chunk(data[tail_start:filesize], at=tail_start))
 
         return chunks

@@ -40,7 +40,7 @@ polymixer/modules/      bundled modules
   wav.py
   mp4.py
   mkv.py
-  badblocks.py          library module
+  badblocks/            library module, one file per filesystem
   envelope.py           library module
 pyproject.toml          provides `polymixer` (pip install -e .)
 tests/  tools/  samples/  doc/

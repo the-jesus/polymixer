@@ -171,19 +171,25 @@ an input.
   other formats. This frees only the header: the backup header near the end of
   the container stays, so it does not reliably destroy a hidden volume.
 - With `--truecrypt-password`, the bad blocks of the filesystem inside the
-  container (ext2/3/4, FAT) are read automatically and left free for other
-  formats; `--truecrypt-badblocks-file` replaces that list. Do not combine bad
+  container (ext2/3/4, FAT, exFAT, NTFS) are read automatically and left free
+  for other formats; `--truecrypt-badblocks-file` replaces that list. Do not combine bad
   blocks with a hidden volume that covers them: other formats would overwrite
   parts of it.
 
 ## Filesystem notes
-- `fs` reads the bad blocks of ext2/3/4 and FAT12/16/32 images from the image
-  itself and leaves them free for other formats. Create such an image with
-  `mkfs.ext2 -l LIST` or `mkfs.vfat -l LIST`.
+- `fs` reads the bad blocks of ext2/3/4, FAT12/16/32, exFAT and NTFS images from
+  the image itself and leaves them free for other formats. Create such an image
+  with `mkfs.ext2 -l LIST` or `mkfs.vfat -l LIST`.
+- exFAT and NTFS have no such option. There, `tools/mark_bad.py IMAGE BEGIN END`
+  marks free space as bad, e.g. `tools/mark_bad.py ntfs.img 20M 50M`. It changes
+  the image, so work on a copy.
+- The image stays writable: filesystems never store anything in bad blocks, so
+  the other formats survive even if the volume is filled completely.
 - `--fs-badblocks-file` replaces that list, e.g. for other filesystems.
 - The first 1024 bytes of ext2/3/4 are free, too, unless they contain a boot
   loader. So such an image can also be a shell script, a PDF or a PNG, even
-  without any bad blocks. The boot sector of FAT is in the way there.
+  without any bad blocks. The boot sectors of FAT, exFAT and NTFS
+  are in the way there.
 
 ## Modules
 A module is a file `<name>.py` or a package `<name>/` in a module directory;
@@ -195,7 +201,7 @@ package: `pdf/` keeps its PDF reader in `pdf/parser.py`.
 There are two kinds of modules:
 - **Formats** contribute chunks to the output: `zip`, `pdf`, `truecrypt`
   (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `fs` (images of
-  ext2/3/4, FAT and other filesystems, using their bad blocks), `shell`, `wav` (wraps the
+  ext2/3/4, FAT, exFAT, NTFS and other filesystems, using their bad blocks), `shell`, `wav` (wraps the
   foreign bytes in a `JUNK` chunk right after the RIFF header), `mp4` (the same
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
@@ -330,8 +336,9 @@ programs for each format, read-only and without root:
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
-| `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n` |
+| `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n`; exFAT: `fsck.exfat -n`; NTFS: `ntfsfix -n` |
 
+`tools/mark_bad.py` prepares exFAT and NTFS images (see "Filesystem notes").
 `tools/make_sample_*.py` regenerate the files in `samples/`.
 
 To look at a ZIP's structure byte by byte, use `zipdetails` (comes with Perl).

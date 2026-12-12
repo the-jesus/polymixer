@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 344 tests
+python -m pytest              # 355 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
