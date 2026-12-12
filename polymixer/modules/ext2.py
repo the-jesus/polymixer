@@ -1,0 +1,48 @@
+import mmap
+from typing import List
+
+from polymixer.chunk import Chunk
+from polymixer.module import Format, Options
+
+
+class Ext2(Format):
+    """Filesystem image whose bad blocks stay free for other formats.
+
+    The real filesystem data is pinned to every good block; the blocks the
+    filesystem believes are unusable are left as gaps, free for another
+    module's payload. ``fsck`` never touches the bad blocks, so whatever ends
+    up there is invisible to the filesystem.
+
+    Works for any block-based image whose bad-block list uses the usual
+    0-based block numbering (ext2/3/4, FAT, ...).
+    """
+
+    requires = ("badblocks",)
+
+    def options(self, opts: Options) -> None:
+        opts.add("file", required=True, metavar="FILE", help="Source filesystem image.")
+        self.deps.badblocks.add_options(opts, what="the filesystem")
+
+    def chunks(self) -> List[Chunk]:
+        badblocks_lib = self.deps.badblocks
+        with open(self.opts.file, "rb") as handle:
+            data = memoryview(mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_COPY))
+            filesize = len(data)
+
+        blocksize = self.opts.blocksize
+        total_blocks = filesize // blocksize
+        badblocks = badblocks_lib.read(self.opts.badblocks_file)
+
+        chunks: List[Chunk] = []
+        for start_block, count in badblocks_lib.usable_regions(badblocks, total_blocks):
+            position = start_block * blocksize
+            size = count * blocksize
+            chunks.append(Chunk(data[position:position + size], at=position))
+
+        # A trailing partial block (filesize not a multiple of blocksize) is
+        # good data too, unless the final full block was marked bad.
+        tail_start = total_blocks * blocksize
+        if tail_start < filesize and (total_blocks - 1) not in set(badblocks):
+            chunks.append(Chunk(data[tail_start:filesize], at=tail_start))
+
+        return chunks

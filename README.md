@@ -1,0 +1,219 @@
+# Polymixer — Polyglot File Generator
+
+## Overview
+Polymixer combines several files into a single *polyglot* — one file that is
+valid in several formats at once, for example a working ZIP archive that is
+also a mountable TrueCrypt/VeraCrypt container, or a shell script that is also
+an encrypted volume.
+
+Each format is a self-contained **module**. A module parses its input and hands
+the core a set of *chunks*; the **assembler** places those chunks (some pinned,
+some free to float), fills the gaps and writes the result.
+
+## Prerequisites
+- Python 3.9 or newer
+- `intervaltree` and `cryptography` (installed automatically, see below)
+
+## Installation
+```bash
+pip install -e '.[test]'     # provides the `polymixer` command
+```
+Without installing, `python -m polymixer ...` works from the project directory
+as long as the dependencies are available.
+
+## Usage
+```bash
+polymixer -o output.bin -m zip truecrypt \
+    --zip-file=samples/sample.zip \
+    --truecrypt-file=samples/sample.tc
+```
+
+List everything that is available:
+```bash
+polymixer -l            # list discovered modules
+polymixer -m zip -h     # global + module-specific help
+```
+
+### Global options
+- `-o, --output FILE` — output file (required).
+- `-m, --modules …` — modules to apply, in order.
+- `-f, --fill {zero,random}` — how to fill the gaps between chunks
+  (`-r` is a shortcut for `--fill random`).
+- `-l, --list-modules` — list modules and exit.
+
+### Example: shell + encrypted container polyglot
+The shell stub lives in the container's salt region, so the header must be
+re-salted to stay valid:
+```bash
+polymixer -o poly.sh -m shell truecrypt -f random \
+    --shell-file=samples/sample.sh \
+    --truecrypt-file=samples/sample.tc \
+    --truecrypt-new-salt --truecrypt-password=test
+```
+The result runs as a script (`bash poly.sh`) and still mounts with the password.
+
+### Example: ZIP + PDF + encrypted container
+```bash
+polymixer -o triple.bin -m zip pdf truecrypt -f random \
+    --zip-file=samples/sample.zip \
+    --pdf-file=samples/sample.pdf \
+    --truecrypt-file=samples/sample.tc \
+    --truecrypt-new-salt --truecrypt-password=test
+```
+The PDF's objects fill the space around the container data, and its header
+becomes part of the container's salt. Its xref/trailer sits at the very end and
+doubles as the ZIP archive comment.
+
+## PDF notes
+- Any PDF works as input: classic xref tables, object/xref streams (PDF 1.5+),
+  incremental updates and linearized files. Damaged files should be repaired
+  first (`qpdf in.pdf repaired.pdf`).
+- The `%PDF` header floats within the first `--pdf-header-window` bytes
+  (default 1024). If it does not land at byte 0, the xref offsets are written
+  relative to it, which qpdf, Poppler, MuPDF and Ghostscript all accept
+  (some print a "garbage before header" warning).
+- `-f zero` keeps the PDF tidy, because NUL bytes are PDF whitespace.
+- `tools/check-pdf.sh FILE` validates a file with all four readers.
+
+## Modules
+A module is a file `<name>.py` or a package `<name>/` in a module directory;
+its name is the file name. The bundled modules live in `polymixer/modules/`;
+more directories can be added with `--module-path DIR` or `POLYMIXER_PATH`.
+Entries starting with `_` are skipped. A module that needs several files is a
+package: `pdf/` keeps its PDF reader in `pdf/parser.py`.
+
+There are two kinds of modules:
+- **Formats** contribute chunks to the output: `zip`, `pdf`, `truecrypt`
+  (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `ext2` (and other
+  block filesystems via bad-block lists), `shell`, `png` (wraps the foreign
+  bytes in a private `prIv` chunk right after IHDR, sized exactly once
+  every other module's chunk has a final position -- see "Sequential
+  formats" below). A format whose own chunks are genuinely pinned to
+  absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
+  the whole 512-byte header there; `shell`, whose shebang must be the first
+  bytes of the file) cannot share it with PNG's signature; `--truecrypt-new-salt`
+  only reserves bytes 0-63 as a hint, not a real chunk, so PNG's signature
+  can sit there and the salt still works, whatever ends up in it.
+- **Libraries** contribute no chunks, only functions other modules use:
+  `badblocks`.
+
+A module declares what it needs, and gets it handed over instead of importing
+it:
+
+```python
+from polymixer.chunk import Chunk
+from polymixer.module import Format
+
+class Example(Format):
+    """One-line description shown by `polymixer -l`."""
+    requires = ("badblocks",)
+
+    def options(self, opts):
+        opts.add("file", required=True)              # --example-file
+        self.deps.badblocks.add_options(opts)        # --example-badblocks-file ...
+
+    def chunks(self):
+        regions = self.deps.badblocks.usable_regions(...)
+        ...
+```
+
+Only the modules selected with `-m` and their dependencies are loaded.
+Missing modules, dependency cycles and modules that fail to import are
+reported by name; `polymixer -l` lists everything, unavailable modules
+included. A format that is only pulled in as a dependency lends its
+functions but adds no chunks.
+
+Chunks say where they may go:
+
+```python
+Chunk(data, at=0)                 # fixed; negative positions count from the end
+Chunk(data, window=(0, 1024))     # anywhere in the window (for its start)
+Chunk(data, window=(-65557, -22)) # window counted from the end, filled as late as possible
+Chunk(data, after=header)         # anywhere behind another chunk
+FillHint(at=0, size=64, filler="random")   # free bytes in this range get this filler
+```
+
+Flexible chunks are placed most constrained first, then largest first.
+
+### Sequential formats
+
+Most formats are *indexed*: a reader jumps to whatever offset it needs, so
+foreign bytes anywhere in between are invisible to it. A few are
+*sequential* (PNG, and -- not yet implemented -- JPEG, RIFF/WAV, MP4): a
+reader walks one block after another, and foreign bytes in between would
+break it. Such a format implements `wrap(layout)` instead of fitting
+everything into `chunks()`. The core places every module's `chunks()`
+first; only once that is done, with every chunk (including other modules'
+flexible ones) at a final position, does it call `wrap(layout)` on every
+format, so a sequential format can read exactly where the foreign bytes it
+needs to wrap begin and end and return new chunks -- an envelope, its own
+remaining data -- at exact positions (`at=`) instead of guessing with
+`window=`. `wrap`'s chunks are placed the same way as `chunks()`'s.
+
+`wrap()` is not pinned to running exactly twice: a module calls
+`layout.run_again()` from inside it to ask for another round, once its own
+new chunks (and everything else's) have a position too. The core keeps
+calling only the modules that asked, round after round, until a round
+passes where nobody does -- any number of modules, any number of rounds,
+including a module that only decides it needs a third round once it has
+seen the result of its second. A run that never settles (a module always
+asking for more) is reported by name instead of looping forever, the same
+rule `layout.watch()` uses for a checksum that never stabilises.
+
+A chunk another module placed with a negative `at=`/`window=` (counted from
+the end of the file) is not resolved to its final position yet at this
+point -- such chunks are meant to be found by jumping to an offset (a ZIP
+central directory, a PDF trailer), so a sequential format can leave them
+as trailing data after its own end marker, needing no envelope (almost no
+reader looks past it anyway).
+
+Once every chunk from every round is placed and the gaps are filled, each
+format's
+`finalize(layout)` runs. A chunk's data is read-only; `chunk.patch(offset,
+data)` changes it. A format that computes over bytes it does not own watches
+them: `layout.watch(begin, end, callback)` runs the callback once and again
+whenever a patch changes bytes in that range, until nothing changes. So the
+result does not depend on the order of `-m` (e.g. TrueCrypt re-encrypts its
+header after the shell stub has landed in its salt). Reading foreign bytes
+without watching them is an error. A format may also override
+`placed(chunk, start, end)` (own chunks, or all with `observe_all = True`) and
+`written(path)`.
+
+## Architecture
+The core is the `polymixer` package:
+- `cli.py` — the command line (`polymixer`, `python -m polymixer`).
+- `module.py` — the `Format` and `Library` base classes and prefixed options.
+- `loader.py` — finding, importing and ordering modules by dependencies.
+- `chunk.py` — `Chunk` (fixed, window, after) and `FillHint`.
+- `layout.py` — placement, and the modules' view: positions, bytes, watches.
+- `assembler.py` — the placement (one or more rounds, see "Sequential
+  formats" above) → gap-fill → finalize → render pipeline.
+- `fillers.py` — gap-filling strategies (`zero`, `random`).
+
+The module system is still being reworked; see `doc/module-system.md` for the
+design and `doc/status.md` for samples, known issues and open work.
+
+## Tests and tools
+```bash
+python -m pytest
+```
+The PDF tests also need `qpdf`, `pdftotext` (Poppler), `mutool` (MuPDF) and
+`gs` (Ghostscript); without them they are skipped.
+
+Sample inputs are under `samples/`; encrypted containers use the password
+`test`. The scripts in `tools/` check a generated file with the usual
+programs for each format, read-only and without root:
+
+| Script | Checks with |
+|---|---|
+| `check-zip.sh FILE [-l]` | `zip -T`, `unzip -t` (`-l`: list the entries) |
+| `check-pdf.sh FILE` | qpdf, Poppler, MuPDF and Ghostscript |
+| `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header) |
+| `check-ext2.sh FILE` | `fsck.ext2 -n`, `debugfs` (lists the root directory) |
+
+`tools/make_sample_*.py` regenerate the files in `samples/`.
+
+To look at a ZIP's structure byte by byte, use `zipdetails` (comes with Perl).
+
+## License
+MIT, see [`LICENSE`](LICENSE).

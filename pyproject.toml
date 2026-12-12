@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polymixer"
+version = "0.2.0"
+description = "Combine several files into one polyglot file."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = [
+    "intervaltree",
+    "cryptography",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+polymixer = "polymixer.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["polymixer*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

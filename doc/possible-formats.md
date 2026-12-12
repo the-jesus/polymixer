@@ -1,0 +1,80 @@
+# Possible formats
+
+https://docs.fileformat.com/
+
+- ext4 ★★★★
+    - Caution: some blocks must stay free
+        - 4 and 8193
+    - Other filesystems:
+        - btrfs
+            - Has to be larger
+            - raid
+        - vFAT
+            - Sectors: 38-
+    - FAT image (really good: bad sectors)
+- sqlite3 ★★★★
+    - https://www.sqlite.org/fileformat.html
+    - Quite good. Sectors can be added without being used.
+- zip / docx / libreoffice ★★★★
+    - https://en.wikipedia.org/wiki/ZIP_(file_format)
+    - files could possibly be hidden here
+    - by using the same name twice
+    - the index can be manipulated
+    - Interesting: ZIP also works without compression, which might allow duplicate ... (unfinished note)
+    - APK
+    - docx/xlsx/pptx
+    - odt/ods
+    - jar
+    - epub
+    - xpi (firefox addons)
+    - test with `zipalign` and `zipdetails`
+- tar ★★★★
+    - using the same name twice
+    - hiding with .
+    - backup header (so it works)
+    - split into pieces so that files become visible
+    - Works by appending, but spreading the data across the different files would be good.
+- elf ★★★
+    - compile in a variable
+- bash ★★
+    - `exit`
+- png / jpeg
+    - Possibly too easy to detect
+    - exif
+    - png ★
+        - would probably work
+- mp3
+    - data / comments
+    - ID3 tags at the end
+    - possibly easy to detect
+- ogg
+    - possibly with a wrong CRC
+- ar
+- bzip2
+    - Appending works
+- xml
+    - `<[CDATA[ -- ]]>`
+- c/cpp/...
+    - `#if 0 / endif`
+- php
+    - `<?php -- ?>`
+    - `$c = <<<ENDOFDATA` (not working `$`)
+    - `__halt_compiler();`
+- html
+    - `<textarea style="display:none">...</textarea>`
+    - `<script type="application/truecrypt">..</script>`
+    - `<!-- -->`
+- python
+    - `"""`
+- wav
+    - possibly INFO chunks
+- perl
+    - `=begin .. =cut` (not binary safe)
+    - `__END__`
+    - `___DATA__`
+    - trick: `___DATA__ = 1`
+- ruby
+    - `__END__`
+- ISO
+- pyc
+- mp4 / mkv
