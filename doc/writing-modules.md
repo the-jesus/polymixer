@@ -14,7 +14,7 @@ Answer these questions before writing code:
 2. **How does a reader find the rest?**
    - *By offsets* (ZIP, PDF, BMP): the format is **indexed**. Let the parts
      float and correct the offsets. Sections 2 to 4.
-   - *Block after block* (PNG, WAV): the format is **sequential**. Foreign
+   - *Block after block* (PNG, WAV, MP4, MKV): the format is **sequential**. Foreign
      bytes need an envelope. Section 5.
    - *At fixed positions* (filesystems, TrueCrypt): pin everything, and leave
      out what the format does not use. See `ext2.py`.

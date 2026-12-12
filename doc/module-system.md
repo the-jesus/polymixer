@@ -37,6 +37,7 @@ polymixer/modules/      bundled modules
   png.py
   wav.py
   mp4.py
+  mkv.py
   badblocks.py          library module
   envelope.py           library module
 pyproject.toml          provides `polymixer` (pip install -e .)
@@ -308,7 +309,7 @@ class PNG(Format):
 | Find foreign regions, merge them, create head/tail chunks, fill in lengths, keep checksums current | library module `envelope` |
 | Second placement round, `before=` / `after=`, `watch` / `patch` | core |
 
-The library (`polymixer/modules/envelope.py`) is used by `png`, `wav` and `mp4`. It
+The library (`polymixer/modules/envelope.py`) is used by `png`, `wav`, `mp4` and `mkv`. It
 makes one envelope that spans all foreign bytes. Several envelopes with the
 format's own blocks in between (point 3) are not built; no module needs them
 so far. A format with a small limit like JPEG would.

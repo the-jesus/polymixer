@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 222 tests
+python -m pytest              # 239 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -115,6 +115,7 @@ The encrypted containers use the password **`test`**.
 | `sample.png` | 64x64 RGB gradient |
 | `sample.wav` | half a second of 440 Hz, 8 kHz, 16 bit, mono |
 | `sample.mp4` | one second of H.264 (96x64) and AAC, `moov` at the end |
+| `sample.webm` | one second of VP8 (96x64) and Opus |
 | `sample.sh` | input for the shell module; prints a greeting |
 
 ## Other directories
