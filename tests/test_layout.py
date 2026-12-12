@@ -267,3 +267,11 @@ def test_align():
     for wrong in (dict(at=0), dict(window=(-5, -1)), dict(align=0)):
         with pytest.raises(ValueError, match="align"):
             Chunk(b"abc", **{"align": 16, **wrong})
+
+
+def test_avoid_in_an_open_window():
+    layout = Layout()
+    chunk = Chunk(b"a" * 20, window=(0, None), avoid=(81, 200), align=10)
+    assert layout.find_position(chunk) == 0
+    layout.place(0, Chunk(b"x" * 95, at=0))
+    assert layout.find_position(chunk) == 200  # behind everything, and behind avoid

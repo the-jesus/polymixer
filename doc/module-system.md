@@ -34,6 +34,7 @@ polymixer/modules/      bundled modules
   truecrypt.py
   fs.py
   iso.py
+  sqlite.py
   shell.py
   png.py
   wav.py

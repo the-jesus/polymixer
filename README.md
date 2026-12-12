@@ -138,6 +138,25 @@ doubles as the ZIP archive comment.
 - 7-Zip warns about "data after the end of archive" if another format needs
   the end of the file; it extracts everything nevertheless.
 
+## SQLite notes
+- The pages of the database move to where there is room, and the pages in
+  between, which contain the other formats, count as free. `PRAGMA
+  integrity_check` finds nothing unusual.
+- **The output is read-only for SQLite**, because it would otherwise store new
+  data in the free pages and destroy the other formats.
+  `--sqlite-writable` lifts this.
+- Fits together with ZIP, PDF and ISO, and with an ext2/3/4 image if the
+  database has pages of 512 or 1024 bytes (`PRAGMA page_size=1024; VACUUM;`) and
+  the image has enough bad blocks. The database needs the first 100 bytes of the
+  file, so it cannot be combined with TrueCrypt, PNG or other formats that begin
+  there.
+- What was in free pages before is not copied. Deleted rows may still be in
+  pages that are in use, as in the source; `VACUUM` removes them.
+- `--sqlite-place=keep` leaves the pages where they are. This is needed for
+  databases with `auto_vacuum`.
+- Close the database first: changes that are still in a `-wal` or `-journal`
+  file are reported as an error.
+
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output
 is written piece by piece, so a container of many gigabytes needs little memory.
@@ -179,7 +198,8 @@ There are two kinds of modules:
   ext2/3/4, FAT and other filesystems, using their bad blocks), `shell`, `wav` (wraps the
   foreign bytes in a `JUNK` chunk right after the RIFF header), `mp4` (the same
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
-  `iso` (CD/DVD images; their files move to where there is room), `png` (wraps
+  `iso` (CD/DVD images; their files move to where there is room), `sqlite`
+  (databases; the other formats are in free pages), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
@@ -307,6 +327,7 @@ programs for each format, read-only and without root:
 | `check-zip.sh FILE [-l]` | `zip -T`, `unzip -t` (`-l`: list the entries) |
 | `check-pdf.sh FILE [TEXT] [PASSWORD]` | qpdf, Poppler, MuPDF and Ghostscript |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
+| `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
 | `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n` |

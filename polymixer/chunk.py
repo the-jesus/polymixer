@@ -31,7 +31,8 @@ class Chunk:
                  avoid: Optional[Tuple[int, int]] = None, align: int = 1):
         if at is not None and (window is not None or after is not None):
             raise ValueError("a chunk is either fixed (at=) or flexible (window=/after=)")
-        if avoid is not None and (at is not None or window is None or min(window) < 0):
+        if avoid is not None and (at is not None or window is None or window[0] is None
+                                  or any(p is not None and p < 0 for p in window)):
             raise ValueError("avoid= needs a window counted from the start of the file")
         if align < 1:
             raise ValueError("align= has to be at least 1")
