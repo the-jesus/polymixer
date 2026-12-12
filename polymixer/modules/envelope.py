@@ -1,0 +1,110 @@
+"""Envelopes: one block of a sequential format around foreign bytes.
+
+A reader of a sequential format (PNG, RIFF/WAV, ...) walks from block to
+block, so every byte must belong to one. All these formats have a block type
+that readers skip without looking inside; wrapped around other modules' data
+it keeps the chain intact::
+
+    [own start] [head] foreign bytes, gaps, ... [tail] [own remaining blocks]
+
+A format module uses it like this (``png.py`` and ``wav.py`` are complete
+examples)::
+
+    requires = ("envelope",)
+
+    def chunks(self):
+        self.envelope = self.deps.envelope.open(self, at=33, head=..., head_size=8)
+        return [own_start, self.envelope.head]
+
+    def wrap(self, layout):
+        return [*self.envelope.close(layout), Chunk(rest, at=self.envelope.end)]
+
+    def finalize(self, layout):
+        self.envelope.finalize(layout)
+"""
+
+from typing import Callable, List, Optional
+
+from polymixer.chunk import Chunk
+from polymixer.layout import Layout
+from polymixer.module import Format, Library
+
+
+class OpenEnvelope:
+    """One envelope of ``owner``; made by :meth:`Envelope.open`."""
+
+    def __init__(self, owner: Format, at: int, head_size: int, head: Callable[[int], bytes],
+                 tail_size: int, tail: Optional[Callable[[bytes], bytes]],
+                 max_content: Optional[int], multiple: int):
+        self.owner = owner
+        self._make_head = head
+        self._tail_size = tail_size
+        self._make_tail = tail
+        self._max_content = max_content
+        self._multiple = multiple
+
+        #: Return this from ``chunks()``. It reserves the head's place before
+        #: the free chunks of other modules can take it; :meth:`close` fills
+        #: in the content.
+        self.head = Chunk(bytes(head_size), at=at)
+        self._tail: Optional[Chunk] = None
+        #: The content is ``[content_begin, content_end)``.
+        self.content_begin = at + head_size
+        self.content_end: Optional[int] = None
+        #: Where the format's own data continues; set by :meth:`close`.
+        self.end: Optional[int] = None
+
+    def close(self, layout: Layout) -> List[Chunk]:
+        """Size the envelope; call it from ``wrap()`` and return the result.
+
+        It spans all chunks of other modules that have a position by now, and
+        the gaps between them. A chunk at a negative position is not one of
+        them: it ends up behind everything else, after the format's last
+        block, where no reader looks any more.
+        """
+        foreign = [chunk for chunk in layout.chunks() if chunk.module is not self.owner and chunk.start >= 0]
+        if not foreign:
+            raise Exception(f"{self.owner.name}: no foreign bytes to wrap -- combine it with another module")
+        begin = min(chunk.start for chunk in foreign)
+        if begin < self.content_begin:
+            raise Exception(f"{self.owner.name}: foreign bytes at {begin} precede the envelope's "
+                            f"content (from {self.content_begin})")
+
+        size = max(chunk.end for chunk in foreign) - self.content_begin
+        size += -size % self._multiple
+        if self._max_content is not None and size > self._max_content:
+            raise Exception(f"{self.owner.name}: the other modules' data needs {size} bytes, but the "
+                            f"format can hide at most {self._max_content}")
+
+        self.content_end = self.content_begin + size
+        self.end = self.content_end + self._tail_size
+        self.head.patch(0, self._make_head(size))
+        if not self._tail_size:
+            return []
+        self._tail = Chunk(bytes(self._tail_size), at=self.content_end)
+        return [self._tail]
+
+    def finalize(self, layout: Layout) -> None:
+        """Keep the tail up to date; call it from ``finalize()``."""
+        if self._tail is not None:
+            layout.watch(self.content_begin, self.content_end, self._update_tail)
+
+    def _update_tail(self, layout: Layout) -> None:
+        self._tail.patch(0, self._make_tail(layout.bytes(self.content_begin, self.content_end)))
+
+
+class Envelope(Library):
+    """Wraps foreign bytes in a block that readers of a sequential format skip."""
+
+    @staticmethod
+    def open(owner: Format, at: int, head_size: int, head: Callable[[int], bytes],
+             tail_size: int = 0, tail: Callable[[bytes], bytes] = None,
+             max_content: int = None, multiple: int = 1) -> OpenEnvelope:
+        """Start an envelope of ``owner`` with its head at ``at``.
+
+        ``head(size)`` returns the ``head_size`` bytes in front of ``size``
+        bytes of content, ``tail(content)`` the ``tail_size`` bytes behind it
+        (a checksum). ``max_content`` is the format's limit; the content's
+        size is rounded up to a multiple of ``multiple``.
+        """
+        return OpenEnvelope(owner, at, head_size, head, tail_size, tail, max_content, multiple)

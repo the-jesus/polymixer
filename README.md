@@ -133,7 +133,7 @@ There are two kinds of modules:
   only reserves bytes 0-63 as a hint, not a real chunk, so PNG's signature
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
-  `badblocks`.
+  `badblocks`, `envelope`.
 
 A module declares what it needs, and gets it handed over instead of importing
 it:
