@@ -193,6 +193,18 @@ doubles as the ZIP archive comment.
 - Such a frame starts with 8 bytes, so it fits together with TrueCrypt
   (`--truecrypt-new-salt`). It holds at most 4 GiB.
 
+## 7z notes
+- The module is called `sevenzip`. Only the first 32 bytes have to be at the
+  start, so it fits together with TrueCrypt (`--truecrypt-new-salt`).
+- Archives with an encrypted list of files (`7z -mhe`) work, but their data has
+  to stay at the start. So they cannot be combined with TrueCrypt or PDF.
+  If only the files are encrypted, there is no such restriction.
+- 7-Zip warns about "data after the end of archive" and extracts everything.
+  Together with an ISO it decides by the name: call the file `.7z`.
+- py7zr ignores where the data is and reports wrong checksums if it had to be
+  moved. 7-Zip and bsdtar are fine.
+- Self-extracting archives and those in several parts are not supported.
+
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output
 is written piece by piece, so a container of many gigabytes needs little memory.
@@ -243,7 +255,7 @@ There are two kinds of modules:
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
   (databases; the other formats are in free pages), `tar` (in members that the
   last file overwrites), `elf` (programs; their segments may be anywhere), `zstd` (also LZ4;
-  in skippable frames), `png` (wraps
+  in skippable frames), `sevenzip` (7z archives), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
@@ -376,6 +388,7 @@ programs for each format, read-only and without root:
 | `check-tar.sh FILE` | `tar` and `bsdtar` (extract everything and compare) |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-elf.sh FILE` | `readelf` (does not start the program) |
+| `check-7z.sh FILE` | `7z` and `bsdtar`: test and list the archive |
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
 | `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n`; exFAT: `fsck.exfat -n`; NTFS: `ntfsfix -n` |
 

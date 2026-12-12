@@ -38,6 +38,7 @@ polymixer/modules/      bundled modules
   sqlite.py
   tar.py
   zstd.py
+  sevenzip.py
   shell.py
   png.py
   wav.py
