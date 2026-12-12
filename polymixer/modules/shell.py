@@ -28,7 +28,7 @@ class Shell(Format):
 
     def finalize(self, layout: Layout) -> None:
         offset = str(layout.position(self.script) + 1).encode()
-        stub = b"#!/bin/bash\ntail -c+" + offset + b" $0|bash\nexit\n"
+        stub = b"#!/bin/bash\ntail -c+" + offset + b' "$0"|bash\nexit\n'
         if len(stub) > HEADER_SIZE:
             raise Exception("shell stub does not fit into its 64-byte header")
         self.header.patch(0, stub)

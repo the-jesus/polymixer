@@ -190,6 +190,15 @@ def test_shell_truecrypt_resalt_polyglot(tmp_path, order):
     assert header_magic(blob) == b"TRUE"
 
 
+def test_shell_runs_from_a_path_with_spaces(tmp_path):
+    out = tmp_path / "a  dir * $x" / "my script.sh"
+    out.parent.mkdir()
+    run("-m", "shell", "-o", str(out), f"--shell-file={SAMPLES / 'sample.sh'}")
+    result = subprocess.run(["bash", str(out)], capture_output=True, text=True)
+    assert result.stdout == "Hello from a polymixer polyglot.\n"
+    assert result.stderr == ""
+
+
 def test_list_modules_discovers_all():
     result = run("-l")
     listed = set(result.stdout.split())
