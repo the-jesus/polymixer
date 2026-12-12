@@ -140,6 +140,8 @@ There are two kinds of modules:
 - **Libraries** contribute no chunks, only functions other modules use:
   `badblocks`, `envelope`.
 
+`doc/writing-modules.md` is a step-by-step guide to writing your own module.
+
 A module declares what it needs, and gets it handed over instead of importing
 it:
 

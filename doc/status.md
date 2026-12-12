@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 163 tests
+python -m pytest              # 191 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -19,20 +19,29 @@ skipped. The scripts in `tools/` (see the README) use `zip`, `unzip`, `qpdf`,
 
 In order of priority:
 
-1. **Step 5:** a module guide ("how to write a module") in `doc/`.
-2. **A reusable `envelope` library module.** The core part of step 6 (the
-   second placement round) is done, see below; `polymixer/modules/png.py`
-   is its only user so far and builds its envelope inline. Once a second
-   sequential format exists (JPEG, RIFF/WAV, MP4), factor the shared parts
-   (merging several foreign regions, the "format limits" table in
-   `doc/module-system.md` section 8, an `EnvelopeStyle` for head/tail
-   bytes) into a `Library` module instead of duplicating them.
-3. **Fillers from modules** (section 7 of the concept): a module offering
+1. **Fillers from modules** (section 7 of the concept): a module offering
    extra fillers for `-f` is designed but not implemented.
-4. **Optional PDF "stealth" mode:** wrap foreign bytes in dummy PDF stream
+2. **Optional PDF "stealth" mode:** wrap foreign bytes in dummy PDF stream
    objects so a linear scan sees a clean PDF.
-5. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
+3. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
    a cascade cannot be re-salted; the native code only knows AES-XTS.
+4. **Tests for encrypted PDFs.** They already work: checked by hand with a
+   user password, RC4 (40 and 128 bit) and AES (128 and 256 bit), with and
+   without object streams, in all four readers. Missing are tests for this
+   (`qpdf --encrypt` makes the input) and a password argument for
+   `tools/check-pdf.sh`. Hybrid PDFs (an xref table plus `/XRefStm`) are
+   untested as well.
+5. **New formats.** Tried by hand with random foreign bytes, best first:
+   - **MP4**: a `free` box, content from byte 40; `stco`/`co64` offsets have to
+     be adjusted.
+   - **ISO 9660**: the first 32 KiB are unused. Together with TrueCrypt, the
+     files in the image would have to move.
+   - **SQLite**: free pages may contain anything. Its 100-byte header collides
+     with TrueCrypt's.
+   - **tar**: foreign bytes as a member; its header collides with TrueCrypt's.
+   - **ELF** (not tried): the ELF64 header is as large as the TrueCrypt salt.
+     Needs aligned chunks in the core.
+6. **No CI.**
 
 ### Done: the PNG module, and an extra placement round
 
@@ -82,13 +91,9 @@ trailing data needing no envelope (section 8, point 5); `tests/test_png.py`
 covers PNG, including the TrueCrypt-new-salt case in both module orders,
 which now works instead of being rejected.
 
-Not built: the "several foreign regions get several envelopes, with the
-format's own blocks in between" part of section 8, point 3. PNG does not
-need it today -- it only ever has one envelope, from right after IHDR to
-the real end of the foreign span, because it has no original content of
-its own to interleave between regions (see item 2 above for turning this
-into a reusable library once a second sequential format needs more than
-that).
+Since then, the envelope has moved into the library `envelope`, which `wav`
+uses as well. "Several foreign regions get several envelopes, with the format's
+own blocks in between" (section 8, point 3) is not built; neither needs it.
 
 ### Known smaller issues
 
@@ -101,9 +106,9 @@ that).
   designed. `tests/test_assembler.py` still uses them directly to assert
   core placement behaviour, so they stay; worth revisiting whether modules
   still need them once a second sequential format exists.
-- The ZIP module does not handle ZIP64 archives.
-- PDF: encrypted PDFs pass through (the `/Encrypt` trailer key is kept), but
-  this is untested.
+- The shell stub does not quote `$0`, so the output does not run from a path
+  with spaces.
+- The output is assembled in memory, so large containers need as much RAM.
 
 ## Samples (`samples/`)
 
@@ -117,6 +122,7 @@ The encrypted containers use the password **`test`**.
 | `sample.zip` | ZIP with 62 entries, stored and deflated |
 | `sample*.pdf` | plain, object streams, incremental update, linearized |
 | `sample.png` | 64x64 RGB gradient |
+| `sample.wav` | half a second of 440 Hz, 8 kHz, 16 bit, mono |
 | `sample.sh` | input for the shell module; prints a greeting |
 
 ## Other directories

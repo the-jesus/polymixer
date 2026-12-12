@@ -35,7 +35,9 @@ polymixer/modules/      bundled modules
   ext2.py
   shell.py
   png.py
+  wav.py
   badblocks.py          library module
+  envelope.py           library module
 pyproject.toml          provides `polymixer` (pip install -e .)
 tests/  tools/  samples/  doc/
 ```
@@ -283,16 +285,20 @@ finds its salt, header and data where it expects them.
 class PNG(Format):
     requires = ("envelope",)
 
-    def wrap(self, layout):
-        return self.deps.envelope.wrap(layout, owner=self, style=PNG_STYLE)
+    def chunks(self):
+        self.envelope = self.deps.envelope.open(
+            self, at=ihdr_end,
+            head_size=8, head=lambda size: struct.pack(">I4s", size, b"prIv"),
+            tail_size=4, tail=lambda content: ...,      # the CRC
+            max_content=2**31 - 1,
+        )
+        return [own_start, self.envelope.head]
 
-PNG_STYLE = EnvelopeStyle(
-    head_size=8, tail_size=4,
-    max_payload=2**31 - 1,
-    head=lambda length: length.to_bytes(4, "big") + b"prIv",
-    tail=lambda content: crc32(b"prIv" + content).to_bytes(4, "big"),
-    trailing_ok=True,           # anything after IEND is fine
-)
+    def wrap(self, layout):
+        return [*self.envelope.close(layout), Chunk(self.rest, at=self.envelope.end)]
+
+    def finalize(self, layout):
+        self.envelope.finalize(layout)
 ```
 
 | Task | Who |
@@ -301,12 +307,10 @@ PNG_STYLE = EnvelopeStyle(
 | Find foreign regions, merge them, create head/tail chunks, fill in lengths, keep checksums current | library module `envelope` |
 | Second placement round, `before=` / `after=`, `watch` / `patch` | core |
 
-Still planned: the `envelope` library module itself. PNG currently builds
-its one envelope inline in `polymixer/modules/png.py` (point 1's second
-placement round is built, but nothing above point 3's merging/multiple
-envelopes, which PNG doesn't need -- see `doc/status.md`); `envelope`
-should be factored out once a second sequential format needs the same
-head/tail/watch bookkeeping.
+The library (`polymixer/modules/envelope.py`) is used by `png` and `wav`. It
+makes one envelope that spans all foreign bytes. Several envelopes with the
+format's own blocks in between (point 3) are not built; no module needs them
+so far. A format with a small limit like JPEG would.
 
 ## 9. Cleanup along the way
 
@@ -343,8 +347,6 @@ searching for a free slot during the normal round broke as soon as a free,
 unclaimed gap preceded the real foreign bytes (`--truecrypt-new-salt`
 leaves exactly that at bytes 0-63). So `Format.wrap(layout)` and the
 assembler's second round (section 8, point 1) landed together with the PNG
-rebuild, ahead of schedule; see `doc/status.md`. Not built yet: the
-`envelope` library module itself (there is still only one sequential
-format to share it with) and the "several envelopes with the format's own
-blocks in between" part of point 3, which PNG has no use for since it has
-no original content of its own to interleave.
+rebuild, ahead of schedule; see `doc/status.md`. The `envelope` library followed with
+the second sequential format, WAV, and the module guide (step 5) is
+`doc/writing-modules.md`.
