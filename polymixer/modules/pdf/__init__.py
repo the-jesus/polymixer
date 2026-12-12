@@ -11,6 +11,9 @@ BINARY_MARKER = b"%\xe2\xe3\xcf\xd3\n"
 # make it print syntax warnings, so every object ends with this harmless
 # number token instead; whatever follows is never looked at.
 LOOKAHEAD_PAD = b"0\n"
+# Around foreign bytes in stealth mode.
+STREAM_BEGIN = b">>stream\n"
+STREAM_END = b"\nendstream\nendobj\n"
 
 
 class PDF(Format):
@@ -47,7 +50,18 @@ class PDF(Format):
     Objects inside object streams keep their (stream, index) xref entries. In
     that case the xref is written as an uncompressed cross-reference stream,
     because a classic table cannot express compressed objects.
+
+    With ``--pdf-stealth``, foreign bytes are not between the objects but in
+    objects of their own: streams that nothing refers to. The header is at byte
+    0, and from there to the end everything is a regular part of a PDF::
+
+        header | stream: foreign bytes | objects | stream: ... | xref section |
+        stream: foreign bytes that belong to the end of the file | startxref
+
+    Neither guard nor lookahead padding is needed then.
     """
+
+    requires = ("envelope",)
 
     def options(self, opts: Options) -> None:
         opts.add("file", required=True, metavar="FILE", help="Source PDF file.")
@@ -67,6 +81,8 @@ class PDF(Format):
                  "header (read by qpdf, Poppler, MuPDF), from the start of the file "
                  "(read by Ghostscript), or write both (default).",
         )
+        opts.flag("stealth", help="Wrap the other formats' bytes in PDF stream objects, so that no part of "
+                                  "the file looks foreign. The header goes to byte 0.")
 
     def setup(self) -> None:
         self.filepath = self.opts.file
@@ -99,6 +115,8 @@ class PDF(Format):
         version = doc.version
         if self.use_stream and version < "1.5":
             version = "1.5"  # cross-reference streams need PDF 1.5
+        if self.opts.stealth:
+            return self._stealth_chunks(b"%PDF-" + version.encode() + b"\n" + BINARY_MARKER)
         self.guard_num = doc.max_num + 1
         self.guard_at = len(b"%PDF-" + version.encode() + b"\n" + BINARY_MARKER)
         header = b"%PDF-" + version.encode() + b"\n" + BINARY_MARKER
@@ -178,6 +196,8 @@ class PDF(Format):
 
     def wrap(self, layout: Layout) -> List[Chunk]:
         """Add the second xref section, now that the header has a position."""
+        if self.opts.stealth:
+            return self._stealth_wrap(layout)
         base = layout.position(self.header_chunk)
         if self.opts.offsets != "both" or base == 0:
             return []
@@ -194,9 +214,12 @@ class PDF(Format):
         """
         positions = {chunk.tag[0]: (layout.position(chunk) + 1, chunk.tag[1]) for chunk in self.object_chunks}
         positions[self.guard_num] = (layout.position(self.header_chunk) + self.guard_at, 0)
+        return self._all_rows(positions, base, xref_at)
+
+    def _all_rows(self, positions: dict, base: int, xref_at: int) -> list:
+        """The entries for ``positions``: ``{number: (position, generation)}``."""
         if self.use_stream:
             positions[self.xref_num] = (xref_at, 0)
-
         rows = []
         for num in range(self.size):
             if num in positions:
@@ -211,6 +234,9 @@ class PDF(Format):
     def finalize(self, layout: Layout) -> None:
         if layout.size >= 2 ** 32:
             raise Exception("PDF output larger than 4 GiB is not supported")
+        if self.opts.stealth:
+            self._stealth_finalize(layout)
+            return
 
         header_at = layout.position(self.header_chunk)
         tail_at = layout.position(self.tail_chunk) + 1
@@ -230,3 +256,59 @@ class PDF(Format):
             + self._section(self._rows(layout, header_at, startxref + header_at))
             + self._end(startxref),
         )
+
+    # -- stealth mode -------------------------------------------------------
+
+    def _stream_head(self, number: int, size: int) -> bytes:
+        """The beginning of an object around ``size`` foreign bytes.
+
+        Spaces make up for numbers of different length. Together with the
+        header, it is short enough for the 64 bytes of a TrueCrypt salt.
+        """
+        head = b"%d 0 obj<</Length %d" % (number, size)
+        return head.ljust(self.stream_head_size - len(STREAM_BEGIN)) + STREAM_BEGIN
+
+    def _stealth_chunks(self, header: bytes) -> List[Chunk]:
+        # Enough for 99999 wrappers and sizes of ten digits.
+        self.stream_head_size = len(b"%d 0 obj<</Length " % (self.doc.max_num + 99999)) + 10 + len(STREAM_BEGIN)
+        self.header_chunk = Chunk(header, at=0)
+        self.envelope = self.deps.envelope.open(
+            self, at=len(header), head_size=self.stream_head_size, head=lambda size: self._stream_head(0, size),
+            tail_size=len(STREAM_END), tail=lambda blocks: STREAM_END,
+        )
+        # Other formats may need the end of the file, too (the directory of a
+        # ZIP). They go in front of this chunk, into the last wrapper.
+        tail = STREAM_END + self._end(0)
+        self.tail_chunk = Chunk(tail, at=-len(tail))
+        return [self.header_chunk, self.envelope.head, self.tail_chunk]
+
+    def _stealth_wrap(self, layout: Layout) -> List[Chunk]:
+        bodies = [obj.raw + b"\n" for obj in self.doc.objects]
+        chunks, places = self.envelope.spread(layout, [len(body) for body in bodies], ordered=False)
+        self.object_chunks = [
+            Chunk(body, at=place, tag=(obj.num, obj.gen))
+            for obj, body, place in zip(self.doc.objects, bodies, places)
+        ]
+
+        # Numbers: the original objects, the wrappers, the last one, the xref stream.
+        self.last_num = self.doc.max_num + 1 + len(self.envelope.all)
+        self.xref_num = self.last_num + 1 if self.use_stream else None
+        self.size = self.last_num + (2 if self.use_stream else 1)
+        self.section_chunk = Chunk(self._section([(0, 0, 0)] * self.size), at=self.envelope.end)
+        self.last_head = Chunk(self._stream_head(0, 0), at=self.envelope.end + self.section_chunk.size)
+        return [*chunks, *self.object_chunks, self.section_chunk, self.last_head]
+
+    def _stealth_finalize(self, layout: Layout) -> None:
+        positions = {chunk.tag[0]: (layout.position(chunk), chunk.tag[1]) for chunk in self.object_chunks}
+        for number, envelope in enumerate(self.envelope.all, self.doc.max_num + 1):
+            size = envelope.content_end - envelope.content_begin
+            envelope.head.patch(0, self._stream_head(number, size))
+            positions[number] = (layout.position(envelope.head), 0)
+        size = layout.position(self.tail_chunk) - self.last_head.end
+        self.last_head.patch(0, self._stream_head(self.last_num, size))
+        positions[self.last_num] = (layout.position(self.last_head), 0)
+
+        section_at = layout.position(self.section_chunk)
+        self.section_chunk.patch(0, self._section(self._all_rows(positions, 0, section_at)))
+        self.tail_chunk.patch(len(STREAM_END), self._end(section_at))
+        self.envelope.finalize(layout)

@@ -23,9 +23,12 @@ examples, ``mp4.py`` a larger one)::
         self.envelope.finalize(layout)
 
 ``close`` makes a single envelope around everything. ``spread`` makes several
-and puts the format's own blocks into the gaps between, see ``mkv.py``.
+and puts the format's own blocks into the gaps between, see ``mkv.py``. If each
+of them needs something of its own, e.g. a number, patch ``head`` of every
+envelope in ``envelope.all``, see ``pdf``.
 """
 
+from bisect import bisect_right
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from polymixer.chunk import Chunk
@@ -60,7 +63,8 @@ class OpenEnvelope:
         self.content_end: Optional[int] = None
         #: Where the format's own data continues; set by :meth:`close`.
         self.end: Optional[int] = None
-        self._all = [self]
+        #: This envelope and those that :meth:`spread` added, in order.
+        self.all = [self]
 
     def close(self, layout: Layout) -> List[Chunk]:
         """Size the envelope; call it from ``wrap()`` and return the result.
@@ -73,44 +77,60 @@ class OpenEnvelope:
         chunks, _ = self.spread(layout, [])
         return chunks
 
-    def spread(self, layout: Layout, sizes: Sequence[int]) -> Tuple[List[Chunk], List[int]]:
+    def spread(self, layout: Layout, sizes: Sequence[int],
+               ordered: bool = True) -> Tuple[List[Chunk], List[int]]:
         """Like :meth:`close`, but put the format's own blocks into the gaps.
 
-        ``sizes`` are the sizes of all remaining blocks of the format, in
-        order. Wherever the next ones fit between two foreign chunks, the
-        envelope ends, the blocks follow, and another envelope begins. What
-        is left over comes after the last envelope. Returns the envelopes'
-        chunks and the position of every block; :attr:`end` is the end of the
-        last one.
+        ``sizes`` are the sizes of all remaining blocks of the format. Wherever
+        the next ones fit between two foreign chunks, the envelope ends, the
+        blocks follow, and another envelope begins. What is left over comes
+        after the last envelope. The blocks keep their order, unless it does
+        not matter (``ordered=False``); then the largest ones that fit go
+        first. Returns the envelopes' chunks and the position of every block;
+        :attr:`end` is the end of the last one.
         """
         regions = self._foreign_regions(layout)
         chunks: List[Chunk] = []
-        positions: List[int] = []
-        todo = list(reversed(sizes))
-        envelope = self
-        self._all = [self]
+        positions = [0] * len(sizes)
+        # (size, index); the next one is at the end.
+        todo = [(size, index) for index, size in enumerate(sizes)]
+        if ordered:
+            todo.reverse()
+        else:
+            todo.sort()
 
+        def take(room: int) -> Optional[Tuple[int, int]]:
+            """Remove and return the next block that fits."""
+            if ordered:
+                return todo.pop() if todo and todo[-1][0] <= room else None
+            index = bisect_right(todo, (room, len(sizes)))
+            return todo.pop(index - 1) if index else None
+
+        envelope = self
+        self.all = [self]
         free_from = self.content_begin
         for begin, end in regions:
             # Where blocks can go: behind this envelope, if it ends here, and
             # in front of the head of the next one.
             pos = envelope._end_for(free_from)
             limit = begin - len(self.head.data)
-            if todo and pos + todo[-1] <= limit:
+            block = take(limit - pos)
+            if block:
                 chunks += envelope._close_at(free_from)
-                while todo and pos + todo[-1] <= limit:
-                    positions.append(pos)
-                    pos += todo.pop()
+                while block:
+                    positions[block[1]] = pos
+                    pos += block[0]
+                    block = take(limit - pos)
                 envelope = OpenEnvelope(self.owner, pos, *self._style)
-                self._all.append(envelope)
+                self.all.append(envelope)
                 chunks.append(envelope.head)
             free_from = end
 
         chunks += envelope._close_at(free_from)
         self.end = envelope.end
-        while todo:
-            positions.append(self.end)
-            self.end += todo.pop()
+        for size, index in sorted(todo, key=lambda block: block[1]):
+            positions[index] = self.end
+            self.end += size
         return chunks, positions
 
     def _foreign_regions(self, layout: Layout) -> List[Tuple[int, int]]:
@@ -153,7 +173,7 @@ class OpenEnvelope:
 
     def finalize(self, layout: Layout) -> None:
         """Keep the tails up to date; call it from ``finalize()``."""
-        for envelope in self._all:
+        for envelope in self.all:
             if envelope._tail is not None:
                 layout.watch(envelope.content_begin, envelope.content_end, envelope._update_tail)
 

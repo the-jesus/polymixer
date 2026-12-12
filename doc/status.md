@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 355 tests
+python -m pytest              # 392 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -21,11 +21,9 @@ In order of priority:
 
 1. **Fillers from modules** (section 7 of the concept): a module offering
    extra fillers for `-f` is designed but not implemented.
-2. **Optional PDF "stealth" mode:** wrap foreign bytes in dummy PDF stream
-   objects so a linear scan sees a clean PDF.
-3. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
+2. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
    a cascade cannot be re-salted; the native code only knows AES-XTS.
-4. **New formats.** Tried by hand with random foreign bytes, best first:
+3. **New formats.** Tried by hand with random foreign bytes, best first:
    - **tar**: foreign bytes as a member; its header collides with TrueCrypt's.
    - **ELF** (not tried): the ELF64 header is as large as the TrueCrypt salt.
      Aligned chunks (`align=`) exist in the core.

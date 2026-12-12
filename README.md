@@ -87,6 +87,14 @@ doubles as the ZIP archive comment.
   not start with `%PDF`. This works for most PDFs, but not for encrypted ones
   with object streams.
 - Encrypted PDFs stay encrypted and open with the same password.
+- `--pdf-stealth` wraps the other formats' bytes in PDF stream objects of their
+  own. From the first byte to the last, the file then consists of regular PDF
+  objects, and no reader finds anything between them. The header has to be at
+  byte 0, so this does not work together with formats that begin there (shell,
+  PNG, SQLite, ...); it does with ZIP, ISO, ext2/3/4 and TrueCrypt
+  (`--truecrypt-new-salt`). It is no protection against a closer look: streams
+  that nothing refers to are unusual, and programs that rewrite the PDF remove
+  them.
 - `-f zero` keeps the PDF tidy, because NUL bytes are PDF whitespace.
 - `tools/check-pdf.sh FILE` validates a file with all four readers.
 

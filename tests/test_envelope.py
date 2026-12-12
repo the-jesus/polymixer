@@ -130,3 +130,24 @@ def test_spread_random(seed):
     out = Assembler().assemble([module, Other(*chunks)])
     assert read_boxes(out, sizes) == module.places
     assert all(out[at:at + len(data)] == data for at, data in copies)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_spread_in_any_order(seed):
+    """A block that fits nowhere does not stop the others."""
+    rng = random.Random(seed)
+    module = Boxes()
+    sizes = [rng.randrange(1, 30) for _ in range(12)]
+    sizes[0] = 500
+    layout_chunks = [Chunk(b"x" * 5, at=20 + 60 * i) for i in range(8)]
+    placed = {}
+
+    def wrap(layout):
+        chunks, places = module.envelope.spread(layout, sizes, ordered=False)
+        placed.update(enumerate(places))
+        return chunks + [Chunk(b"b" * size, at=at) for size, at in zip(sizes, places)]
+
+    module.wrap = wrap
+    Assembler().assemble([module, Other(*layout_chunks)])  # fails if anything overlaps
+    assert placed[0] >= 20 + 60 * 7
+    assert all(placed[i] < 20 + 60 * 7 for i in range(1, 12))
