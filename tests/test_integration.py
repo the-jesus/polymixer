@@ -202,4 +202,4 @@ def test_shell_runs_from_a_path_with_spaces(tmp_path):
 def test_list_modules_discovers_all():
     result = run("-l")
     listed = set(result.stdout.split())
-    assert {"zip", "truecrypt", "shell", "elf", "fs", "iso", "sqlite", "tar", "zstd", "sevenzip", "pdf", "png"} <= listed
+    assert {"zip", "truecrypt", "shell", "elf", "fs", "iso", "sqlite", "tar", "zstd", "sevenzip", "tiff", "pdf", "png"} <= listed

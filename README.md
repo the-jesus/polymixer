@@ -205,6 +205,18 @@ doubles as the ZIP archive comment.
   moved. 7-Zip and bsdtar are fine.
 - Self-extracting archives and those in several parts are not supported.
 
+## TIFF notes
+- TIFF and BigTIFF with any compression, with several pages, tiles, reduced
+  images, Exif and GPS data. Only the first 8 or 16 bytes have to be at the
+  start, so it fits together with TrueCrypt (`--truecrypt-new-salt`).
+- Classic TIFF cannot refer to anything behind 4 GiB. If the output gets that
+  large, convert the image first: `tiffcp -8 in.tif out.tif`.
+- Notes of the camera's maker (a part of the Exif data) may become unreadable;
+  there is a warning. Raw images of cameras are therefore not a good source, and
+  CR2 is refused.
+- Data that no directory refers to is left out, with a warning if there is much
+  of it, e.g. in large ImageJ stacks.
+
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output
 is written piece by piece, so a container of many gigabytes needs little memory.
@@ -255,7 +267,7 @@ There are two kinds of modules:
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
   (databases; the other formats are in free pages), `tar` (in members that the
   last file overwrites), `elf` (programs; their segments may be anywhere), `zstd` (also LZ4;
-  in skippable frames), `sevenzip` (7z archives), `png` (wraps
+  in skippable frames), `sevenzip` (7z archives), `tiff`, `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
@@ -384,6 +396,7 @@ programs for each format, read-only and without root:
 | `check-pdf.sh FILE [TEXT] [PASSWORD]` | qpdf, Poppler, MuPDF and Ghostscript |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
+| `check-tiff.sh FILE` | `tiffinfo`: list the pages, decode all of them |
 | `check-zstd.sh FILE` | `zstd` or `lz4`: decompress, list the frames |
 | `check-tar.sh FILE` | `tar` and `bsdtar` (extract everything and compare) |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |

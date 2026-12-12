@@ -37,6 +37,7 @@ polymixer/modules/      bundled modules
   iso.py
   sqlite.py
   tar.py
+  tiff.py
   zstd.py
   sevenzip.py
   shell.py
