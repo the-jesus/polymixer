@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 410 tests
+python -m pytest              # 429 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -23,9 +23,8 @@ In order of priority:
    extra fillers for `-f` is designed but not implemented.
 2. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
    a cascade cannot be re-salted; the native code only knows AES-XTS.
-3. **New formats.** Tried by hand with random foreign bytes, best first:
-   - **ELF** (not tried): the ELF64 header is as large as the TrueCrypt salt.
-     Aligned chunks (`align=`) exist in the core.
+3. **New formats:** nothing planned at the moment; see
+   `doc/possible-formats.md` for ideas.
 
 ### Done: the PNG module, and an extra placement round
 
@@ -112,6 +111,7 @@ The encrypted containers use the password **`test`**.
 | `sample.iso` | Rock Ridge, Joliet, deep directories, hard links; its boot sector prints "polymixer boots" |
 | `sample.sqlite` | tables with and without rowid, an index, overflow pages, free pages; 1024-byte pages |
 | `sample.tar` | pax format; directory, links, a long name, an empty file |
+| `sample.elf` | static program for Linux on x86-64; prints "polymixer runs" |
 | `sample.sh` | input for the shell module; prints a greeting |
 
 ## Other directories

@@ -175,6 +175,16 @@ doubles as the ZIP archive comment.
 - Fits together with ZIP, PDF, ISO and ext2/3/4, but not with TrueCrypt, whose
   header is where the first tar header has to be.
 
+## ELF notes
+- Programs and shared libraries for Linux and other systems with ELF, 32 and 64
+  bits. The output is executable and runs like the original: `./out.zip`.
+- Only the first 64 bytes have to be at the start, exactly the salt of a
+  TrueCrypt container. So one file can be a program, a container
+  (`--truecrypt-new-salt`), an ISO, a PDF and a ZIP.
+- Data appended to a program (AppImage, self-extracting archives, PyInstaller) is
+  left out, with a warning. Such programs do not work afterwards.
+- `strip` and similar programs write the file anew and remove the other formats.
+
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output
 is written piece by piece, so a container of many gigabytes needs little memory.
@@ -224,7 +234,7 @@ There are two kinds of modules:
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
   (databases; the other formats are in free pages), `tar` (in members that the
-  last file overwrites), `png` (wraps
+  last file overwrites), `elf` (programs; their segments may be anywhere), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
@@ -355,6 +365,7 @@ programs for each format, read-only and without root:
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
 | `check-tar.sh FILE` | `tar` and `bsdtar` (extract everything and compare) |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
+| `check-elf.sh FILE` | `readelf` (does not start the program) |
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
 | `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n`; exFAT: `fsck.exfat -n`; NTFS: `ntfsfix -n` |
 

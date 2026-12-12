@@ -32,6 +32,7 @@ polymixer/modules/      bundled modules
     __init__.py
     parser.py           formerly modules/_pdf.py
   truecrypt.py
+  elf.py
   fs.py
   iso.py
   sqlite.py
