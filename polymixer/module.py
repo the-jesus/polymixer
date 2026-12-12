@@ -53,7 +53,7 @@ class Options:
     Every option is prefixed with the module name, so modules cannot collide.
     A library can add options *for* the module that uses it (it receives that
     module's :class:`Options`), so the option still carries that module's
-    prefix -- ext2 and truecrypt each get their own ``--*-badblocks-file``.
+    prefix -- fs and truecrypt each get their own ``--*-badblocks-file``.
     """
 
     def __init__(self, group: _ArgumentGroup, prefix: str):

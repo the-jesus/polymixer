@@ -32,7 +32,7 @@ polymixer/modules/      bundled modules
     __init__.py
     parser.py           formerly modules/_pdf.py
   truecrypt.py
-  ext2.py
+  fs.py
   iso.py
   shell.py
   png.py
@@ -84,7 +84,7 @@ Rules:
 - **Options are prefixed with the module name automatically.** `opts.add("file")`
   in module `zip` yields `--zip-file`; the value is in `self.opts.file`. This
   rules out collisions between modules. A library can add options *for* a
-  module (see the bad-block example above): ext2 and truecrypt each get their
+  module (see the bad-block example above): fs and truecrypt each get their
   own bad-block list but share the same logic.
 - **Modules do not import each other**; they receive their dependencies via
   `self.deps`. This also makes modules from foreign directories work without
@@ -324,7 +324,8 @@ the offset tables would have to follow each block.
   window is respected, gaps are filled exactly.
 - `filesystem/` becomes the library module `badblocks` (done in step 2, as
   the first user of dependencies). The truecrypt option
-  `--truecrypt-badblocks-size` is now `--truecrypt-blocksize`, like ext2's.
+  `--truecrypt-badblocks-size` is now `--truecrypt-blocksize`, like that of
+  `fs` (formerly `ext2`).
 - `modules/_pdf.py` becomes `modules/pdf/parser.py` (done in step 4).
 - `main.py` is replaced by `polymixer` / `python -m polymixer`.
 

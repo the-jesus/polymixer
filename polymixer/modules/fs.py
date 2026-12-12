@@ -5,8 +5,8 @@ from polymixer.files import map_file
 from polymixer.module import Format, Options
 
 
-class Ext2(Format):
-    """Filesystem image whose bad blocks stay free for other formats.
+class FS(Format):
+    """Filesystem image (ext2/3/4, FAT, ...); bad blocks stay free for other formats.
 
     The real filesystem data is pinned to every good block; the blocks the
     filesystem believes are unusable are left as gaps, free for another
@@ -14,8 +14,12 @@ class Ext2(Format):
     up there is invisible to the filesystem.
 
     The bad blocks of ext2/3/4 and FAT12/16/32 images are read from the image
-    itself. ``--ext2-badblocks-file`` replaces that list; with it, any
+    itself. ``--fs-badblocks-file`` replaces that list; with it, any
     block-based image works whose list uses the usual 0-based numbering.
+
+    ext2/3/4 also leave the first 1024 bytes to a boot loader. If there is
+    none, they are free as well, which is what formats need that have to begin
+    at the start of the file.
     """
 
     requires = ("badblocks",)
@@ -36,12 +40,14 @@ class Ext2(Format):
         else:
             badblocks, blocksize = badblocks_lib.from_image(data)
         total_blocks = filesize // blocksize
+        unused = badblocks_lib.unused_start(data)
 
         chunks: List[Chunk] = []
         for start_block, count in badblocks_lib.usable_regions(badblocks, total_blocks):
-            position = start_block * blocksize
-            size = count * blocksize
-            chunks.append(Chunk(data[position:position + size], at=position))
+            begin = max(start_block * blocksize, unused)
+            end = (start_block + count) * blocksize
+            if begin < end:
+                chunks.append(Chunk(data[begin:end], at=begin))
 
         # A trailing partial block (filesize not a multiple of blocksize) is
         # good data too, unless the final full block was marked bad.

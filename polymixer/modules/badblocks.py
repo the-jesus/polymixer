@@ -158,6 +158,17 @@ class Badblocks(Library):
         return [], 1024
 
     @staticmethod
+    def unused_start(data) -> int:
+        """How many bytes at the start of a filesystem image are unused.
+
+        ext2/3/4 begin at byte 1024. What is in front of that is for a boot
+        loader; if there is one, it is not unused.
+        """
+        if _ext_badblocks(data) is None or any(data[:EXT_SUPERBLOCK]):
+            return 0
+        return EXT_SUPERBLOCK
+
+    @staticmethod
     def usable_regions(badblocks: Iterable[int], total_blocks: int) -> List[Region]:
         """Return the maximal runs of good blocks within ``range(total_blocks)``.
 

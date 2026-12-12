@@ -17,7 +17,7 @@ Answer these questions before writing code:
    - *Block after block* (PNG, WAV, MP4, MKV): the format is **sequential**. Foreign
      bytes need an envelope. Section 5.
    - *At fixed positions* (filesystems, TrueCrypt): pin everything, and leave
-     out what the format does not use. See `ext2.py`.
+     out what the format does not use. See `fs.py`.
 3. **What does a reader do with bytes after the end?** Mostly nothing, which
    leaves room for a ZIP directory or a PDF trailer.
 4. **Is there a checksum over bytes that are not yours?** Then you need a

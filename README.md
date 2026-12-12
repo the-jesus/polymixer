@@ -158,10 +158,13 @@ an input.
   parts of it.
 
 ## Filesystem notes
-- `ext2` reads the bad blocks of ext2/3/4 and FAT12/16/32 images from the image
+- `fs` reads the bad blocks of ext2/3/4 and FAT12/16/32 images from the image
   itself and leaves them free for other formats. Create such an image with
   `mkfs.ext2 -l LIST` or `mkfs.vfat -l LIST`.
-- `--ext2-badblocks-file` replaces that list, e.g. for other filesystems.
+- `--fs-badblocks-file` replaces that list, e.g. for other filesystems.
+- The first 1024 bytes of ext2/3/4 are free, too, unless they contain a boot
+  loader. So such an image can also be a shell script, a PDF or a PNG, even
+  without any bad blocks. The boot sector of FAT is in the way there.
 
 ## Modules
 A module is a file `<name>.py` or a package `<name>/` in a module directory;
@@ -172,8 +175,8 @@ package: `pdf/` keeps its PDF reader in `pdf/parser.py`.
 
 There are two kinds of modules:
 - **Formats** contribute chunks to the output: `zip`, `pdf`, `truecrypt`
-  (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `ext2` (and other
-  block filesystems, using their bad blocks), `shell`, `wav` (wraps the
+  (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `fs` (images of
+  ext2/3/4, FAT and other filesystems, using their bad blocks), `shell`, `wav` (wraps the
   foreign bytes in a `JUNK` chunk right after the RIFF header), `mp4` (the same
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
   `iso` (CD/DVD images; their files move to where there is room), `png` (wraps
@@ -306,7 +309,7 @@ programs for each format, read-only and without root:
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
-| `check-ext2.sh FILE` | `fsck.ext2 -n`, `debugfs` (lists the root directory) |
+| `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n` |
 
 `tools/make_sample_*.py` regenerate the files in `samples/`.
 
