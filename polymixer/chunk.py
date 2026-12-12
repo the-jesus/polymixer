@@ -7,6 +7,7 @@ Chunk(data, window=(0, 1024))     # anywhere in the window (for its start)
 Chunk(data, window=(-65557, -22)) # window counted from the end of the file
 Chunk(data, window=(0, 1024), avoid=(1, 80))  # in the window, but not from 1 to 79
 Chunk(data)                       # anywhere
+Chunk(data, align=2048)           # anywhere, but at a multiple of 2048
 Chunk(data, after=header)         # anywhere behind another chunk
 FillHint(at=0, size=64, filler="random")
 ```
@@ -27,11 +28,15 @@ Window = Tuple[Optional[int], Optional[int]]
 class Chunk:
     def __init__(self, data, at: Optional[int] = None, window: Optional[Window] = None,
                  after: Optional["Chunk"] = None, tag=None,
-                 avoid: Optional[Tuple[int, int]] = None):
+                 avoid: Optional[Tuple[int, int]] = None, align: int = 1):
         if at is not None and (window is not None or after is not None):
             raise ValueError("a chunk is either fixed (at=) or flexible (window=/after=)")
         if avoid is not None and (at is not None or window is None or min(window) < 0):
             raise ValueError("avoid= needs a window counted from the start of the file")
+        if align < 1:
+            raise ValueError("align= has to be at least 1")
+        if align > 1 and (at is not None or any(p is not None and p < 0 for p in window or ())):
+            raise ValueError("align= needs a flexible chunk, counted from the start of the file")
 
         if isinstance(data, (bytes, bytearray)):
             self._data = bytearray(data)
@@ -43,6 +48,8 @@ class Chunk:
         self.after = after
         #: ``(begin, end)``: the chunk must not start in this range.
         self.avoid = avoid
+        #: The chunk starts at a multiple of this.
+        self.align = align
         #: Free for the owning module; the core ignores it.
         self.tag = tag
         #: The owning module; set by the core.

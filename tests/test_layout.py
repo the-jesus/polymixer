@@ -251,3 +251,19 @@ def test_avoid_keeps_a_start_range_free():
     assert layout.find_position(Chunk(b"abc", window=(0, 100), avoid=(1, 50))) == 55
     with pytest.raises(LayoutError, match="without"):
         layout.find_position(Chunk(b"abc", window=(0, 40), avoid=(1, 50)))
+
+
+def test_align():
+    layout = Layout()
+    layout.place(0, Chunk(b"x" * 10, at=0))
+    layout.place(100, Chunk(b"x" * 30, at=100))
+    assert layout.find_position(Chunk(b"abc", align=16)) == 16
+    assert layout.find_position(Chunk(b"a" * 90, align=16)) == 144  # would not fit in between
+    assert layout.find_position(Chunk(b"a" * 84, align=16)) == 16
+    assert layout.find_position(Chunk(b"abc", window=(17, 100), align=16)) == 32
+    assert layout.find_position(Chunk(b"abc", window=(0, 100), avoid=(1, 50), align=16)) == 64
+    with pytest.raises(LayoutError):
+        layout.find_position(Chunk(b"abc", window=(1, 15), align=16))
+    for wrong in (dict(at=0), dict(window=(-5, -1)), dict(align=0)):
+        with pytest.raises(ValueError, match="align"):
+            Chunk(b"abc", **{"align": 16, **wrong})

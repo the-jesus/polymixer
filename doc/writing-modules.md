@@ -91,6 +91,7 @@ to check them.
 Chunk(data, at=0)                  # exactly here
 Chunk(data, at=-22)                # exactly here, counted from the end
 Chunk(data)                        # anywhere
+Chunk(data, align=2048)            # anywhere, but at a multiple of 2048
 Chunk(data, after=other)           # anywhere behind another chunk
 Chunk(data, window=(0, 1024))      # start within the window
 Chunk(data, window=(0, 1024), avoid=(1, 80))   # but not from 1 to 79

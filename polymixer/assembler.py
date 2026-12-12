@@ -34,6 +34,7 @@ Gaps are filled *before* finalizing on purpose: a re-salt handler reads the
 gap bytes that landed where its salt belongs.
 """
 
+from heapq import heappop, heappush
 from typing import Dict, Iterable, List, Tuple
 
 from polymixer.chunk import Chunk, FillHint
@@ -112,24 +113,32 @@ class Assembler:
             if chunk.fixed:
                 layout.place(chunk.at, chunk)
 
-        remaining = sorted(
+        flexible = sorted(
             (chunk for chunk in chunks if not chunk.fixed),
             key=lambda chunk: (self._window(chunk), -chunk.size),
         )
-        while remaining:
-            ready = next((c for c in remaining if c.after is None or c.after.start is not None), None)
-            if ready is None:
-                raise LayoutError(
-                    f"{remaining[0].owner_name()} waits for a chunk (after=) that is never placed"
-                )
-            remaining.remove(ready)
-            if self._end_relative(ready):
+        # Always the first one in this order whose anchor has a position.
+        ready: List[int] = []
+        waiting: Dict[int, List[int]] = {}  # by the id of the anchor
+        for index, chunk in enumerate(flexible):
+            if chunk.after is None or chunk.after.start is not None:
+                ready.append(index)
+            else:
+                waiting.setdefault(id(chunk.after), []).append(index)
+        while ready:
+            chunk = flexible[heappop(ready)]
+            if self._end_relative(chunk):
                 # Window counted from the end of the file: place it as late as
                 # possible, next to the other end-anchored chunks.
-                start = layout.find_last_position(ready)
+                start = layout.find_last_position(chunk)
             else:
-                start = layout.find_position(ready)
-            layout.place(start, ready)
+                start = layout.find_position(chunk)
+            layout.place(start, chunk)
+            for index in waiting.pop(id(chunk), ()):
+                heappush(ready, index)
+        if waiting:
+            first = flexible[min(min(indexes) for indexes in waiting.values())]
+            raise LayoutError(f"{first.owner_name()} waits for a chunk (after=) that is never placed")
 
     @staticmethod
     def _report_positions(layout: Layout, modules: List[Format]) -> None:

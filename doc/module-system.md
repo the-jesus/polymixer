@@ -33,6 +33,7 @@ polymixer/modules/      bundled modules
     parser.py           formerly modules/_pdf.py
   truecrypt.py
   ext2.py
+  iso.py
   shell.py
   png.py
   wav.py

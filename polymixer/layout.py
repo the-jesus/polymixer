@@ -105,7 +105,9 @@ class Layout:
     def _bounds(self, chunk: Chunk) -> Tuple[int, int]:
         low, high = chunk.window
         low = low if low is not None else 0
-        high = high if high is not None else max(self.tree.end(), low)
+        if high is None:
+            # Enough to reach the free space behind everything else.
+            high = max(self.tree.end(), low) + chunk.align - 1
         if chunk.after is not None:
             if chunk.after.end is None or chunk.after.end < 0:
                 raise LayoutError(f"{chunk.owner_name()} must follow a chunk that is not placed yet")
@@ -121,8 +123,9 @@ class Layout:
         first, stop = chunk.avoid or (0, 0)
         for index in range(max(bisect_right(self._free_begin, low) - 1, 0), len(self._free_begin)):
             start = max(self._free_begin[index], low)
+            start += -start % chunk.align
             if first <= start < stop:
-                start = stop
+                start = stop + -stop % chunk.align
             if start > high:
                 break
             if start + chunk.size <= self._free_end[index]:

@@ -123,6 +123,21 @@ doubles as the ZIP archive comment.
   Chromium. Chromium may not know the length of a live recording that does not
   state it.
 
+## ISO notes
+- The first 32 KiB of an ISO 9660 image are unused, so almost every other
+  format fits in front: a TrueCrypt container, a PDF, a PNG or a shell script.
+- `--iso-place=move` (default) keeps only the volume descriptors in place (a few
+  sectors from 32 KiB on). Files and directories go where there is room, e.g.
+  behind a TrueCrypt container or into its bad blocks. Rock Ridge, Joliet and
+  starting from CD/DVD (BIOS and UEFI, tested with GRUB and ISOLINUX) keep
+  working. Data that no directory mentions is left out.
+- `--iso-place=keep` leaves the image as it is, with the other formats in front
+  and behind. Use it for images that also start from a USB stick (most Linux
+  distributions) and for images with UDF. They do not fit together with
+  TrueCrypt.
+- 7-Zip warns about "data after the end of archive" if another format needs
+  the end of the file; it extracts everything nevertheless.
+
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output
 is written piece by piece, so a container of many gigabytes needs little memory.
@@ -161,8 +176,8 @@ There are two kinds of modules:
   block filesystems, using their bad blocks), `shell`, `wav` (wraps the
   foreign bytes in a `JUNK` chunk right after the RIFF header), `mp4` (the same
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
-  `png` (wraps the foreign
-  bytes in a private `prIv` chunk right after IHDR, sized exactly once
+  `iso` (CD/DVD images; their files move to where there is room), `png` (wraps
+  the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
@@ -290,6 +305,7 @@ programs for each format, read-only and without root:
 | `check-pdf.sh FILE [TEXT] [PASSWORD]` | qpdf, Poppler, MuPDF and Ghostscript |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
+| `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
 | `check-ext2.sh FILE` | `fsck.ext2 -n`, `debugfs` (lists the root directory) |
 
 `tools/make_sample_*.py` regenerate the files in `samples/`.
