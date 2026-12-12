@@ -102,6 +102,12 @@ doubles as the ZIP archive comment.
 - Classic WAV files up to 4 GiB in total, with any sample format. RF64 is not
   supported.
 
+## MP4 notes
+- Besides MP4, the same module takes MOV, M4A, M4V and 3GP files, with the index
+  (`moov`) at either end, and fragmented ones (DASH). Not supported are tracks
+  with DRM, compressed `moov` boxes of old QuickTime files, and HEIF/AVIF images.
+- The result may be larger than 4 GiB; the offset tables are widened if needed.
+
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output
 is written piece by piece, so a container of many gigabytes needs little memory.
@@ -138,13 +144,14 @@ There are two kinds of modules:
 - **Formats** contribute chunks to the output: `zip`, `pdf`, `truecrypt`
   (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `ext2` (and other
   block filesystems, using their bad blocks), `shell`, `wav` (wraps the
-  foreign bytes in a `JUNK` chunk right after the RIFF header), `png` (wraps the foreign
+  foreign bytes in a `JUNK` chunk right after the RIFF header), `mp4` (the same
+  with a `free` box after `ftyp`), `png` (wraps the foreign
   bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
   the whole 512-byte header there; `shell`, whose shebang must be the first
-  bytes of the file) cannot share it with the start of a PNG or WAV file; `--truecrypt-new-salt`
+  bytes of the file) cannot share it with the start of a PNG, WAV or MP4 file; `--truecrypt-new-salt`
   only reserves bytes 0-63 as a hint, not a real chunk, so their start
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
@@ -195,7 +202,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, WAV, and -- not yet implemented -- JPEG, MP4): a
+*sequential* (PNG, WAV, MP4, and -- not yet implemented -- JPEG): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`

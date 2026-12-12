@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 205 tests
+python -m pytest              # 222 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -26,8 +26,6 @@ In order of priority:
 3. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
    a cascade cannot be re-salted; the native code only knows AES-XTS.
 4. **New formats.** Tried by hand with random foreign bytes, best first:
-   - **MP4**: a `free` box, content from byte 40; `stco`/`co64` offsets have to
-     be adjusted.
    - **ISO 9660**: the first 32 KiB are unused. Together with TrueCrypt, the
      files in the image would have to move.
    - **SQLite**: free pages may contain anything. Its 100-byte header collides
@@ -116,6 +114,7 @@ The encrypted containers use the password **`test`**.
 | `sample*.pdf` | plain, object streams, incremental update, linearized |
 | `sample.png` | 64x64 RGB gradient |
 | `sample.wav` | half a second of 440 Hz, 8 kHz, 16 bit, mono |
+| `sample.mp4` | one second of H.264 (96x64) and AAC, `moov` at the end |
 | `sample.sh` | input for the shell module; prints a greeting |
 
 ## Other directories
