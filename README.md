@@ -86,6 +86,15 @@ doubles as the ZIP archive comment.
 - `-f zero` keeps the PDF tidy, because NUL bytes are PDF whitespace.
 - `tools/check-pdf.sh FILE` validates a file with all four readers.
 
+## ZIP notes
+- ZIP64 archives work as input: entries from 4 GiB on and more than 65534 of
+  them. The output uses ZIP64 exactly where it is needed, which may also be
+  because the other formats push the ZIP beyond 4 GiB.
+- The output is assembled in memory, so large files need as much RAM.
+- 7-Zip looks for the start of an archive only near the beginning of the file.
+  If the first ZIP entry comes many megabytes later, it does not recognise the
+  file; `unzip`, Python and others, which start from the end, do.
+
 ## Encrypted container notes
 - The header of a hidden volume (512 bytes at 64 KiB) is always carried over:
   without its password nobody can tell whether there is one. If you know there

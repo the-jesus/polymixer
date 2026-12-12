@@ -17,6 +17,7 @@ watchers whose range it touches, until nothing changes any more. The result
 therefore does not depend on the order of the modules.
 """
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
@@ -68,6 +69,11 @@ def _covered(begin: int, end: int, ranges: List[Tuple[int, int]]) -> bool:
 class Layout:
     def __init__(self):
         self.tree = IntervalTree()
+        # The free ranges in ascending order, as two parallel lists. Searching
+        # these instead of the tree keeps placement fast with many chunks,
+        # which usually leave few gaps between them.
+        self._free_begin = [float("-inf")]
+        self._free_end = [float("inf")]
         self.watches: List[Watch] = []
         self.log: List[Change] = []
         self._current = None  # module whose finalize/callback is running
@@ -81,7 +87,8 @@ class Layout:
         if chunk.size == 0:
             chunk.start = start
             return
-        if self.tree.overlaps(start, end):
+        index = bisect_right(self._free_begin, start) - 1
+        if index < 0 or end > self._free_end[index]:
             other = sorted(self.tree.overlap(start, end))[0]
             raise LayoutError(
                 f"{chunk.owner_name()} needs bytes [{start}, {end}) but "
@@ -89,6 +96,10 @@ class Layout:
                 " (negative positions count from the end of the file)"
             )
         self.tree.addi(start, end, chunk)
+        begin, stop = self._free_begin[index], self._free_end[index]
+        rest = [(a, b) for a, b in ((begin, start), (end, stop)) if a < b]
+        self._free_begin[index:index + 1] = [a for a, _ in rest]
+        self._free_end[index:index + 1] = [b for _, b in rest]
         chunk.start = start
 
     def _bounds(self, chunk: Chunk) -> Tuple[int, int]:
@@ -105,17 +116,18 @@ class Layout:
     def find_position(self, chunk: Chunk) -> int:
         """The earliest free start within the chunk's window."""
         low, high = self._bounds(chunk)
-        candidates = {low}
-        candidates.update(i.end for i in self.tree.overlap(low, high + chunk.size) if low <= i.end <= high)
-        blocked = ""
-        if chunk.avoid is not None:
-            first, stop = chunk.avoid
-            candidates = {stop if first <= start < stop else start for start in candidates}
-            candidates = {start for start in candidates if start <= high}
-            blocked = f" without [{first}, {stop})"
-        for start in sorted(candidates):
-            if not self.tree.overlaps(start, start + chunk.size):
+        if chunk.size == 0:
+            return low
+        first, stop = chunk.avoid or (0, 0)
+        for index in range(max(bisect_right(self._free_begin, low) - 1, 0), len(self._free_begin)):
+            start = max(self._free_begin[index], low)
+            if first <= start < stop:
+                start = stop
+            if start > high:
+                break
+            if start + chunk.size <= self._free_end[index]:
                 return start
+        blocked = f" without [{first}, {stop})" if chunk.avoid else ""
         raise LayoutError(f"no free space for {chunk.owner_name()} (window [{low}, {high}]{blocked})")
 
     def find_last_position(self, chunk: Chunk) -> int:

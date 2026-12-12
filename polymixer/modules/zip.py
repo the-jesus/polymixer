@@ -1,6 +1,20 @@
+"""ZIP archive, with ZIP64 where it is needed.
+
+ZIP64 extends the classic format, whose fields are too small for more than
+65534 entries or for sizes and offsets from 4 GiB on. A field that cannot hold
+its value is set to all ones, and the real value goes elsewhere:
+
+* an entry's sizes and offset into an extra field (id 1) of its record in the
+  central directory;
+* the number of entries and the position of the directory into a second
+  end-of-central-directory record (EOCD64) in front of the classic one, found
+  through a *locator* right before the classic record.
+"""
+
 import mmap
 import struct
-from typing import List
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
 
 from polymixer.chunk import Chunk
 from polymixer.layout import Layout
@@ -9,110 +23,198 @@ from polymixer.module import Format, Options
 #: The archive comment length is a 16-bit field.
 MAX_COMMENT = 0xFFFF
 
-class LocalFileHeader:
-    def __init__(self, cdfh_pos: int, pos: int, data: bytes):
-        self.pos = pos
-        self.cdfh_pos = cdfh_pos
-        self.dd_size = 0
+#: "The value is in the ZIP64 structures instead."
+FULL16 = 0xFFFF
+FULL32 = 0xFFFFFFFF
+#: Values from here on do not fit into a classic 32-bit field.
+LIMIT32 = FULL32
 
-        (
-            self.signature,
-            self.version,
-            self.flags,
-            self.compression_method,
-            self.time,
-            self.date,
-            self.crc,
-            self.compressed_size,
-            self.uncompressed_size,
-            self.filename_length,
-            self.extra_length,
-        ) = struct.unpack('<IHHHHHIIIHH', data)
+LOCAL_SIGNATURE = b"PK\x03\x04"
+RECORD_SIGNATURE = b"PK\x01\x02"
+DESCRIPTOR_SIGNATURE = b"PK\x07\x08"
+EOCD_SIGNATURE = b"PK\x05\x06"
+EOCD64_SIGNATURE = b"PK\x06\x06"
+LOCATOR_SIGNATURE = b"PK\x06\x07"
 
-    @classmethod
-    def match(cls, data: bytes):
-        return data[:4] == b'\x50\x4b\x03\x04'
+RECORD = struct.Struct("<4sHHHHHHIIIHHHHHII")
+EOCD = struct.Struct("<4sHHHHIIH")
+EOCD64 = struct.Struct("<4sQHHIIQQQQ")
+LOCATOR = struct.Struct("<4sIQI")
 
-    def size(self) -> int:
-        return 30 \
-             + self.filename_length \
-             + self.extra_length \
-             + self.compressed_size \
-             + self.dd_size
+ZIP64_EXTRA = 1
+ZIP64_VERSION = 45
+HAS_DESCRIPTOR = 0x08  # flag: sizes and CRC follow the data
+ENCRYPTED = 0x01
 
-    def add_data_descriptor(self, data_descriptor: bytes) -> None:
-        self.dd_size = 12;
-        o = 0
 
-        if data_descriptor[0:4] == b'\x50\x4b\x07\x08':
-            o = 4
-            self.dd_size += 4;
+def split_extra(extra: bytes) -> List[Tuple[int, bytes]]:
+    """The fields of an extra area as ``(id, whole field)``.
 
-        (
-            self.crc,
-            self.compressed_size,
-            self.uncompressed_size,
-        ) = struct.unpack('<III', data_descriptor[o:o+12])
+    Bytes that do not form a field (some tools pad this way) come last, with
+    the id -1.
+    """
+    fields, pos = [], 0
+    while pos + 4 <= len(extra):
+        kind, size = struct.unpack_from("<HH", extra, pos)
+        if pos + 4 + size > len(extra):
+            break
+        fields.append((kind, extra[pos:pos + 4 + size]))
+        pos += 4 + size
+    if pos < len(extra):
+        fields.append((-1, extra[pos:]))
+    return fields
 
-    def __repr__(self) -> str:
-        return f"<LFH signature={self.signature:08x} uncompressed_size={self.uncompressed_size}>"
 
-class EndOfCentralDirectoryRecord:
-    def __init__(self, pos: int, data: bytes):
-        self.pos = pos
-        (
-            self.signature,
-            self.disk_number,
-            self.disk_with_cd,
-            self.total_entries_disk,
-            self.total_entries,
-            self.size,
-            self.offset,
-            self.comment_length,
-        ) = struct.unpack('<IHHHHIIH', data)
+class Entry:
+    """One record of the central directory."""
 
-    @classmethod
-    def match(cls, data: bytes):
-        return data[:4] == b'\x50\x4b\x05\x06'
+    def __init__(self, data, pos: int):
+        if pos + RECORD.size > len(data) or data[pos:pos + 4] != RECORD_SIGNATURE:
+            raise ValueError("damaged ZIP: central directory record not found")
+        fields = RECORD.unpack_from(data, pos)
+        self.flags, self.crc = fields[3], fields[7]
+        self.compressed, self.uncompressed = fields[8:10]
+        name, extra, comment = fields[10:13]
+        self.offset = fields[16]
+        self.raw = bytes(data[pos:pos + RECORD.size + name + extra + comment])
+        self.extra_at = RECORD.size + name
+        self.extra_end = self.extra_at + extra
 
-    def __repr__(self) -> str:
-        return f"<EOCD signature={self.signature:08x} offset={self.offset} size={self.size}>"
+        #: Does the record use the ZIP64 extra field?
+        self.zip64 = FULL32 in (self.compressed, self.uncompressed, self.offset)
+        if self.zip64:
+            self._read_zip64()
 
-class CentralDirectoryFileHeader:
-    def __init__(self, pos: int, data: bytes):
-        self.pos = pos
-        (
-            self.signature,
-            self.version_made,
-            self.version_needed,
-            self.flags,
-            self.compression,
-            self.mod_time,
-            self.mod_date,
-            self.crc32,
-            self.compressed_size,
-            self.uncompressed_size,
-            self.filename_length,
-            self.extra_length,
-            self.comment_length,
-            self.disk_number_start,
-            self.internal_attrs,
-            self.external_attrs,
-            self.offset,
-        ) = struct.unpack('<IHHHHHHIIIHHHHHII', data)
+    def _read_zip64(self) -> None:
+        # Holds only the values whose classic field is full, in this order.
+        field = next((f for kind, f in split_extra(self.raw[self.extra_at:self.extra_end])
+                      if kind == ZIP64_EXTRA), None)
+        if field is None:
+            self.zip64 = False  # a value that really is 0xFFFFFFFF
+            return
+        pos = 4
+        for name in ("uncompressed", "compressed", "offset"):
+            if getattr(self, name) == FULL32:
+                if pos + 8 > len(field):
+                    raise ValueError("damaged ZIP: ZIP64 extra field is too short")
+                setattr(self, name, struct.unpack_from("<Q", field, pos)[0])
+                pos += 8
 
-    @classmethod
-    def match(cls, data: bytes):
-        return data[:4] == b'\x50\x4b\x01\x02'
+    def local_size(self, data) -> int:
+        """Size of the local entry: header, data and data descriptor."""
+        if self.offset + 30 > len(data) or data[self.offset:self.offset + 4] != LOCAL_SIGNATURE:
+            raise ValueError("damaged ZIP: local file header not found")
+        name, extra = struct.unpack_from("<HH", data, self.offset + 26)
+        size = 30 + name + extra + self.compressed
+        if self.flags & HAS_DESCRIPTOR:
+            fields = split_extra(bytes(data[self.offset + 30 + name:self.offset + 30 + name + extra]))
+            wide = any(kind == ZIP64_EXTRA for kind, _ in fields)
+            size += self._descriptor_size(data, self.offset + size, wide)
+        if self.offset + size > len(data):
+            raise ValueError("damaged ZIP: an entry reaches past the end of the file")
+        return size
 
-    def size(self) -> int:
-        return 46 \
-             + self.filename_length \
-             + self.extra_length \
-             + self.comment_length
+    def _descriptor_size(self, data, pos: int, wide: bool) -> int:
+        """The signature is optional and the sizes have 4 or 8 bytes, and
+        nothing says which; so compare with the values we know."""
+        for size_format in ("QQ", "II") if wide else ("II", "QQ"):
+            mask = FULL32 if size_format == "II" else 2 ** 64 - 1
+            body = struct.pack("<I" + size_format, self.crc, self.compressed & mask, self.uncompressed & mask)
+            for expected in (DESCRIPTOR_SIGNATURE + body, body):
+                if data[pos:pos + len(expected)] == expected:
+                    return len(expected)
+        signature = 4 if data[pos:pos + 4] == DESCRIPTOR_SIGNATURE else 0
+        return signature + (20 if wide else 12)
 
-    def __repr__(self) -> str:
-        return f"<CDFH signature={self.signature:08x} offset={self.offset}>"
+    def drop_descriptor(self, local: Chunk, offset: int) -> None:
+        """Make an entry that needs ZIP64 independent of its data descriptor.
+
+        A reader cannot tell for sure whether the descriptor has 4-byte or
+        8-byte sizes. unzip goes by the ZIP64 field in the directory, which
+        may be there only because of our new offset, and then takes the
+        entries for overlapping. So move the values into the local header; the
+        descriptor stays behind as meaningless bytes. Not possible for
+        encrypted entries, whose password check depends on the flag.
+        """
+        sizes = self.uncompressed, self.compressed
+        if (not self.flags & HAS_DESCRIPTOR or self.flags & ENCRYPTED
+                or max(*sizes, offset) < LIMIT32):
+            return
+        if max(sizes) >= FULL32:
+            name, extra = struct.unpack_from("<HH", local.data, 26)
+            pos = 30 + name
+            for kind, field in split_extra(bytes(local.data[pos:pos + extra])):
+                if kind == ZIP64_EXTRA and len(field) >= 20:
+                    break
+                pos += len(field)
+            else:
+                return  # no room for the real sizes
+            local.patch(pos + 4, struct.pack("<QQ", *sizes))
+            sizes = FULL32, FULL32
+        self.flags &= ~HAS_DESCRIPTOR
+        local.patch(6, struct.pack("<H", self.flags))
+        local.patch(14, struct.pack("<III", self.crc, sizes[1], sizes[0]))
+
+    def record(self, offset: int) -> bytes:
+        """The central directory record for an entry that is now at ``offset``."""
+        if not self.zip64 and offset < LIMIT32:
+            return self.raw[:42] + struct.pack("<I", offset) + self.raw[46:]
+
+        values, wide = [], b""
+        for value in (self.uncompressed, self.compressed, offset):
+            if value >= LIMIT32:
+                wide += struct.pack("<Q", value)
+                value = FULL32
+            values.append(value)
+        uncompressed, compressed, offset = values
+
+        extra = b"".join(field for kind, field in split_extra(self.raw[self.extra_at:self.extra_end])
+                         if kind != ZIP64_EXTRA)
+        if wide:
+            extra = struct.pack("<HH", ZIP64_EXTRA, len(wide)) + wide + extra
+        fields = list(RECORD.unpack_from(self.raw))
+        fields[3] = self.flags
+        if wide:
+            # The low byte is the version, the high byte the system.
+            fields[2] = max(fields[2] & 0xFF, ZIP64_VERSION) | fields[2] & 0xFF00
+        if fields[13] == FULL16:
+            fields[13] = 0  # disk number
+        fields[8], fields[9], fields[11], fields[16] = compressed, uncompressed, len(extra), offset
+        return RECORD.pack(*fields) + self.raw[RECORD.size:self.extra_at] + extra + self.raw[self.extra_end:]
+
+
+@dataclass
+class Directory:
+    """Where the central directory of an archive is, and how it ends."""
+
+    offset: int
+    entries: int
+    end: int           # where the end records begin
+    comment: bytes
+    zip64: bool
+
+
+def read_directory(data) -> Directory:
+    tail_at = max(len(data) - EOCD.size - MAX_COMMENT, 0)
+    found = bytes(data[tail_at:]).rfind(EOCD_SIGNATURE, 0, len(data) - tail_at - EOCD.size + 4)
+    if found < 0:
+        raise ValueError("EOCD signature not found")
+    pos = tail_at + found
+    _, _, _, _, entries, _, offset, _ = EOCD.unpack_from(data, pos)
+    result = Directory(offset, entries, pos, bytes(data[pos + EOCD.size:]), False)
+
+    locator = pos - LOCATOR.size
+    if locator >= 0 and data[locator:locator + 4] == LOCATOR_SIGNATURE:
+        eocd64, = struct.unpack_from("<Q", data, locator + 8)
+        if eocd64 + EOCD64.size > locator or data[eocd64:eocd64 + 4] != EOCD64_SIGNATURE:
+            raise ValueError("damaged ZIP: ZIP64 end of central directory not found")
+        fields = EOCD64.unpack_from(data, eocd64)
+        result.entries, result.offset = fields[7], fields[9]
+        result.end, result.zip64 = eocd64, True
+    if result.offset > result.end:
+        raise ValueError("damaged ZIP: the central directory lies behind its end record")
+    return result
+
 
 class ZIP(Format):
     """ZIP archive (and ZIP-based formats: docx, odt, jar, apk, epub ...).
@@ -121,6 +223,12 @@ class ZIP(Format):
     directory record sit near the end of the file. Bytes after the EOCD become
     the archive comment, so another format's trailer (e.g. a PDF xref) may
     follow it.
+
+    ZIP64 archives are read, and the output uses ZIP64 exactly where it has
+    to: more than 65534 entries, or sizes and offsets from 4 GiB on (the
+    latter also because of the other formats in the file). This changes the
+    size of the directory, so it is not built before everything else has its
+    place, see :meth:`wrap`.
     """
 
     def options(self, opts: Options) -> None:
@@ -128,115 +236,93 @@ class ZIP(Format):
         opts.flag("first-header", help="Pin the first entry to offset 0, so the file starts with PK\\x03\\x04.")
 
     def setup(self) -> None:
-        self.filepath = self.opts.file
-        self.first_header = self.opts.first_header
+        self.entries: List[Chunk] = []
+        self.directory: Optional[Chunk] = None
+        self.others_done = False
 
     def chunks(self) -> List[Chunk]:
-        with open(self.filepath, 'rb') as f:
-            data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY)
-        view = memoryview(data)
-        filesize = len(data)
+        with open(self.opts.file, "rb") as handle:
+            try:
+                data = memoryview(mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_COPY))
+            except ValueError:
+                raise ValueError(f"{self.opts.file} is empty")
 
-        eocd = self._parse_eocd()
-        self.entries = []
-        chunks: List[Chunk] = []
-        for index, file in enumerate(self._get_files(eocd)):
-            entry = view[file.pos:file.pos + file.size()]
+        self.source = read_directory(data)
+        pos = self.source.offset
+        for index in range(self.source.entries):
+            entry = Entry(data, pos)
+            pos += len(entry.raw)
+            local = data[entry.offset:entry.offset + entry.local_size(data)]
             # With --zip-first-header the first local file header is pinned to
             # offset 0, so the output starts with the ZIP signature (PK\x03\x04).
             # Otherwise every entry floats and the assembler places it freely.
-            if index == 0 and self.first_header:
-                chunk = Chunk(entry, at=0, tag=file)
+            if index == 0 and self.opts.first_header:
+                self.entries.append(Chunk(local, at=0, tag=entry))
             else:
-                chunk = Chunk(entry, tag=file)
-            self.entries.append(chunk)
-            chunks.append(chunk)
+                self.entries.append(Chunk(local, tag=entry))
+        #: Anything between the last record and the end records (a signature).
+        self.directory_rest = bytes(data[pos:self.source.end])
+        return list(self.entries)
 
-        # Central directory + EOCD (+ any existing archive comment). ZIP readers
-        # look for the EOCD within the last 64 KiB, and whatever follows it is
-        # the archive comment. So instead of insisting on the very end, the
-        # directory may end up to MAX_COMMENT bytes early, leaving room for
-        # another format's trailer (e.g. a PDF xref); finalize then sets the
-        # comment length so those bytes become the comment.
-        self.directory_start = eocd.offset
-        self.eocd = eocd
-        footer_size = filesize - eocd.offset
-        self.existing_comment = eocd.comment_length
-        slack = MAX_COMMENT - self.existing_comment
+    def wrap(self, layout: Layout) -> List[Chunk]:
+        """Build the central directory, whose size depends on the positions.
 
-        self.directory = Chunk(
-            view[eocd.offset:filesize],
-            window=(-(footer_size + slack), -footer_size),
-            tag=eocd,
-        )
-        chunks.append(self.directory)
-        return chunks
+        Sequential formats add their chunks in the first round, so wait for
+        the second one to know how long the file gets.
+        """
+        if not self.others_done:
+            self.others_done = True
+            layout.run_again()
+            return []
+
+        for chunk in self.entries:
+            chunk.tag.drop_descriptor(chunk, layout.position(chunk))
+        records = b"".join(chunk.tag.record(layout.position(chunk)) for chunk in self.entries)
+        records += self.directory_rest
+        count = len(self.entries)
+
+        # End-relative chunks (negative positions) come behind all others, so
+        # the directory cannot end up later than this.
+        placed = layout.chunks()
+        latest = max([0, *(chunk.end for chunk in placed)]) - min([0, *(chunk.start for chunk in placed)])
+        self.zip64 = count >= FULL16 or len(records) >= LIMIT32 or latest >= LIMIT32
+
+        self.directory_size = len(records)
+        end = bytearray()
+        if self.zip64:
+            end += EOCD64.pack(EOCD64_SIGNATURE, EOCD64.size - 12, ZIP64_VERSION, ZIP64_VERSION,
+                               0, 0, count, count, len(records), 0)
+            end += LOCATOR.pack(LOCATOR_SIGNATURE, 0, 0, 1)
+        self.eocd_at = len(records) + len(end)
+        end += EOCD.pack(EOCD_SIGNATURE, 0, 0, min(count, FULL16), min(count, FULL16),
+                         len(records) if len(records) < LIMIT32 else FULL32, 0, 0)
+        end += self.source.comment
+
+        # ZIP readers look for the EOCD within the last 64 KiB, and whatever
+        # follows it is the archive comment. So instead of insisting on the
+        # very end, the directory may end up to MAX_COMMENT bytes early,
+        # leaving room for another format's trailer (e.g. a PDF xref);
+        # finalize then sets the comment length so those bytes become the
+        # comment.
+        size = len(records) + len(end)
+        slack = MAX_COMMENT - len(self.source.comment)
+        self.directory = Chunk(records + end, window=(-(size + slack), -size))
+        return [self.directory]
 
     def finalize(self, layout: Layout) -> None:
-        # Each central directory record points at its local file header.
-        for entry in self.entries:
-            record = entry.tag.cdfh_pos - self.directory_start
-            self.directory.patch(record + 42, layout.position(entry).to_bytes(4, "little"))
+        position = layout.position(self.directory)
+        if self.zip64:
+            eocd64 = self.directory_size
+            self.directory.patch(eocd64 + 48, struct.pack("<Q", position))
+            self.directory.patch(eocd64 + EOCD64.size + 8, struct.pack("<Q", position + eocd64))
+        elif position >= LIMIT32:
+            raise Exception("the ZIP directory moved beyond 4 GiB after its size was fixed")
+        self.directory.patch(self.eocd_at + 16, struct.pack("<I", position if position < LIMIT32 else FULL32))
 
-        # The EOCD points at the central directory, and its comment absorbs
-        # whatever follows it up to the end of the file.
-        eocd = self.eocd.pos - self.directory_start
-        self.directory.patch(eocd + 16, layout.position(self.directory).to_bytes(4, "little"))
-
+        # The comment absorbs whatever follows up to the end of the file.
         trailing = layout.size - self.directory.end
-        comment_length = self.existing_comment + trailing
+        comment_length = len(self.source.comment) + trailing
         if comment_length > MAX_COMMENT:
             raise Exception(f"ZIP directory ends {trailing} bytes before the end of the file; "
-                            f"at most {MAX_COMMENT - self.existing_comment} fit into the archive comment")
-        self.directory.patch(eocd + 20, comment_length.to_bytes(2, "little"))
-
-    def _parse_eocd(self) -> EndOfCentralDirectoryRecord:
-        with open(self.filepath, 'rb') as f:
-            filesize = f.seek(0, 2)
-
-            footer_size = min(65536 + 22, filesize)
-            f.seek(-footer_size, 2)
-            file_position = f.seek(0, 1)
-            data = f.read(footer_size)
-
-            for pos in range(footer_size - 22, 0, -1):
-                if EndOfCentralDirectoryRecord.match(data[pos:pos + 22]):
-                    footer_pos = pos
-                    break
-            else:
-                raise ValueError("EOCD signature not found")
-
-            return EndOfCentralDirectoryRecord(
-                footer_pos + file_position,
-                data[footer_pos:footer_pos + 22],
-            )
-
-    def _get_files(self, eocd: EndOfCentralDirectoryRecord) -> List[LocalFileHeader]:
-        with open(self.filepath, 'rb') as f:
-            offset = eocd.offset
-
-            files = []
-            for _ in range(eocd.total_entries):
-                f.seek(offset, 0)
-                cdfh_data = f.read(46)
-
-                if not CentralDirectoryFileHeader.match(cdfh_data):
-                    raise ValueError("CDFH signature not found")
-
-                cdfh = CentralDirectoryFileHeader(offset, cdfh_data)
-
-                f.seek(cdfh.offset, 0)
-                lfh_data = f.read(30)
-
-                lfh = LocalFileHeader(offset, cdfh.offset, lfh_data)
-
-                if lfh.flags & 8 > 0:
-                    f.seek(cdfh.offset + 30 + lfh.filename_length + lfh.extra_length + cdfh.compressed_size, 0)
-                    dd_data = f.read(16)
-                    lfh.add_data_descriptor(dd_data)
-
-                files.append(lfh)
-
-                offset += cdfh.size()
-
-            return files
+                            f"at most {MAX_COMMENT - len(self.source.comment)} fit into the archive comment")
+        self.directory.patch(self.eocd_at + 20, struct.pack("<H", comment_length))
