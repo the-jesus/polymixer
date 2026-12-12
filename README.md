@@ -95,6 +95,10 @@ doubles as the ZIP archive comment.
   If the first ZIP entry comes many megabytes later, it does not recognise the
   file; `unzip`, Python and others, which start from the end, do.
 
+## WAV notes
+- Classic WAV files up to 4 GiB in total, with any sample format. RF64 is not
+  supported.
+
 ## Encrypted container notes
 - The header of a hidden volume (512 bytes at 64 KiB) is always carried over:
   without its password nobody can tell whether there is one. If you know there
@@ -123,14 +127,15 @@ package: `pdf/` keeps its PDF reader in `pdf/parser.py`.
 There are two kinds of modules:
 - **Formats** contribute chunks to the output: `zip`, `pdf`, `truecrypt`
   (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `ext2` (and other
-  block filesystems, using their bad blocks), `shell`, `png` (wraps the foreign
+  block filesystems, using their bad blocks), `shell`, `wav` (wraps the
+  foreign bytes in a `JUNK` chunk right after the RIFF header), `png` (wraps the foreign
   bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
   the whole 512-byte header there; `shell`, whose shebang must be the first
-  bytes of the file) cannot share it with PNG's signature; `--truecrypt-new-salt`
-  only reserves bytes 0-63 as a hint, not a real chunk, so PNG's signature
+  bytes of the file) cannot share it with the start of a PNG or WAV file; `--truecrypt-new-salt`
+  only reserves bytes 0-63 as a hint, not a real chunk, so their start
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
   `badblocks`, `envelope`.
@@ -178,7 +183,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, and -- not yet implemented -- JPEG, RIFF/WAV, MP4): a
+*sequential* (PNG, WAV, and -- not yet implemented -- JPEG, MP4): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
