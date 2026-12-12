@@ -107,10 +107,16 @@ class Layout:
         low, high = self._bounds(chunk)
         candidates = {low}
         candidates.update(i.end for i in self.tree.overlap(low, high + chunk.size) if low <= i.end <= high)
+        blocked = ""
+        if chunk.avoid is not None:
+            first, stop = chunk.avoid
+            candidates = {stop if first <= start < stop else start for start in candidates}
+            candidates = {start for start in candidates if start <= high}
+            blocked = f" without [{first}, {stop})"
         for start in sorted(candidates):
             if not self.tree.overlaps(start, start + chunk.size):
                 return start
-        raise LayoutError(f"no free space for {chunk.owner_name()} (window [{low}, {high}])")
+        raise LayoutError(f"no free space for {chunk.owner_name()} (window [{low}, {high}]{blocked})")
 
     def find_last_position(self, chunk: Chunk) -> int:
         """The latest free start within the chunk's window.

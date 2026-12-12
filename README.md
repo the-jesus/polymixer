@@ -69,9 +69,20 @@ doubles as the ZIP archive comment.
   incremental updates and linearized files. Damaged files should be repaired
   first (`qpdf in.pdf repaired.pdf`).
 - The `%PDF` header floats within the first `--pdf-header-window` bytes
-  (default 1024). If it does not land at byte 0, the xref offsets are written
-  relative to it, which qpdf, Poppler, MuPDF and Ghostscript all accept
-  (some print a "garbage before header" warning).
+  (default 1024).
+- If the header does not land at byte 0, readers disagree on what the xref
+  offsets are relative to. `--pdf-offsets` chooses whom to serve:
+
+  | Value | Offsets count from | Read by |
+  |---|---|---|
+  | `both` (default) | one xref section each | all four |
+  | `header` | the `%PDF` header | qpdf, Poppler, MuPDF |
+  | `file` | the start of the file | Ghostscript (Poppler and MuPDF cope) |
+
+  `both` needs some 70 to 200 bytes in front of the header (more if the trailer
+  is long), so the header may move back a little, and adds a second xref
+  section. With the header at byte 0 the setting makes no difference. Some
+  readers print a "garbage before header" warning in any case.
 - `-f zero` keeps the PDF tidy, because NUL bytes are PDF whitespace.
 - `tools/check-pdf.sh FILE` validates a file with all four readers.
 
@@ -147,6 +158,7 @@ Chunks say where they may go:
 Chunk(data, at=0)                 # fixed; negative positions count from the end
 Chunk(data, window=(0, 1024))     # anywhere in the window (for its start)
 Chunk(data, window=(-65557, -22)) # window counted from the end, filled as late as possible
+Chunk(data, window=(0, 1024), avoid=(1, 80))  # in the window, but not from 1 to 79
 Chunk(data, after=header)         # anywhere behind another chunk
 FillHint(at=0, size=64, filler="random")   # free bytes in this range get this filler
 ```

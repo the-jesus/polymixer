@@ -121,9 +121,50 @@ def test_shell_pdf_polyglot(tmp_path):
     data = out.read_bytes()
 
     assert data.startswith(b"#!/bin/bash")
-    assert header_offset(data) == 64
+    # Behind the 64-byte stub, plus room for the empty xref section.
+    assert 64 < header_offset(data) < 100
     ok, report = readers_ok(out)
     assert ok, report
+
+
+def shell_pdf_zip(out, variant, *args):
+    run("-m", "shell", "pdf", "zip", "-o", str(out), "-f", "random",
+        f"--shell-file={SAMPLES / 'sample.sh'}", f"--zip-file={SAMPLES / 'sample.zip'}",
+        f"--pdf-file={SAMPLES / f'{variant}.pdf'}", *args)
+
+
+@needs_readers
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_offsets_both_serves_every_reader(tmp_path, variant):
+    # ZIP entries keep Ghostscript from repairing the file, so this fails
+    # unless the offsets really are right for everyone.
+    out = tmp_path / "out.pdf"
+    shell_pdf_zip(out, variant)
+    ok, report = readers_ok(out)
+    assert ok, report
+    assert reader_warnings(out) == []
+    with zipfile.ZipFile(out) as archive:
+        assert archive.testzip() is None
+
+
+@needs_readers
+@pytest.mark.parametrize("offsets, qpdf, gs", [("header", "ok", 0), ("file", "FAIL", 2)])
+def test_offsets_for_one_kind_of_reader(tmp_path, offsets, qpdf, gs):
+    out = tmp_path / "out.pdf"
+    shell_pdf_zip(out, "sample", f"--pdf-offsets={offsets}")
+    assert header_offset(out.read_bytes()) == 64
+    _, report = readers_ok(out)
+    assert f"qpdf={qpdf} " in report and report.strip().endswith(f"gs={gs}")
+
+
+def test_offsets_make_no_difference_at_byte_zero(tmp_path):
+    outputs = []
+    for offsets in ("both", "header", "file"):
+        out = tmp_path / offsets
+        run("-m", "zip", "pdf", "-o", str(out), f"--pdf-offsets={offsets}",
+            f"--zip-file={SAMPLES / 'sample.zip'}", f"--pdf-file={SAMPLES / 'sample.pdf'}")
+        outputs.append(out.read_bytes())
+    assert outputs[0] == outputs[1] == outputs[2]
 
 
 @needs_readers

@@ -240,3 +240,14 @@ def test_find_last_position_skips_an_occupied_window_end():
     layout = Layout()
     layout.place(18, Chunk(b"XXXX", at=18))   # occupies [18, 22)
     assert layout.find_last_position(Chunk(b"yy", window=(4, 20))) == 16
+
+
+def test_avoid_keeps_a_start_range_free():
+    layout = Layout()
+    assert layout.find_position(Chunk(b"abc", window=(0, 100), avoid=(1, 50))) == 0
+    layout.place(0, Chunk(b"x" * 10, at=0))
+    assert layout.find_position(Chunk(b"abc", window=(0, 100), avoid=(1, 50))) == 50
+    layout.place(45, Chunk(b"x" * 10, at=45))
+    assert layout.find_position(Chunk(b"abc", window=(0, 100), avoid=(1, 50))) == 55
+    with pytest.raises(LayoutError, match="without"):
+        layout.find_position(Chunk(b"abc", window=(0, 40), avoid=(1, 50)))
