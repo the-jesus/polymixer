@@ -37,6 +37,7 @@ polymixer/modules/      bundled modules
   iso.py
   sqlite.py
   tar.py
+  zstd.py
   shell.py
   png.py
   wav.py
@@ -314,9 +315,9 @@ class PNG(Format):
 | Second placement round, `before=` / `after=`, `watch` / `patch` | core |
 
 The library (`polymixer/modules/envelope.py`) is used by `png`, `wav`, `mp4`,
-`mkv`, `tar` and the stealth mode of `pdf`. `close` makes one envelope that spans all foreign bytes; `spread` makes
+`mkv`, `tar`, `zstd` and the stealth mode of `pdf`. `close` makes one envelope that spans all foreign bytes; `spread` makes
 several, with the format's own blocks in the gaps between (point 3). The last
-three use `spread`. `png` and `wav` could as well, but their main block (all
+four use `spread`. `png` and `wav` could as well, but their main block (all
 `IDAT` chunks, `data`) cannot be divided and seldom fits into a gap. For `mp4`,
 the offset tables would have to follow each block.
 

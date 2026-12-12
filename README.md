@@ -185,6 +185,14 @@ doubles as the ZIP archive comment.
   left out, with a warning. Such programs do not work afterwards.
 - `strip` and similar programs write the file anew and remove the other formats.
 
+## zstd and LZ4 notes
+- One module, `zstd`, for both. The other formats are in skippable frames, which
+  are an official part of both formats, so decompressors do not even warn.
+- A `.tar.zst` or `.tar.lz4` can still be unpacked directly. GNU tar recognizes
+  zstd by the file name, but for LZ4 it needs to be told: `tar -I lz4 -xf FILE`.
+- Such a frame starts with 8 bytes, so it fits together with TrueCrypt
+  (`--truecrypt-new-salt`). It holds at most 4 GiB.
+
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output
 is written piece by piece, so a container of many gigabytes needs little memory.
@@ -234,7 +242,8 @@ There are two kinds of modules:
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
   (databases; the other formats are in free pages), `tar` (in members that the
-  last file overwrites), `elf` (programs; their segments may be anywhere), `png` (wraps
+  last file overwrites), `elf` (programs; their segments may be anywhere), `zstd` (also LZ4;
+  in skippable frames), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
@@ -291,7 +300,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, WAV, MP4, MKV, tar, and -- not yet implemented -- JPEG): a
+*sequential* (PNG, WAV, MP4, MKV, tar, zstd, and -- not yet implemented -- JPEG): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
@@ -363,6 +372,7 @@ programs for each format, read-only and without root:
 | `check-pdf.sh FILE [TEXT] [PASSWORD]` | qpdf, Poppler, MuPDF and Ghostscript |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
+| `check-zstd.sh FILE` | `zstd` or `lz4`: decompress, list the frames |
 | `check-tar.sh FILE` | `tar` and `bsdtar` (extract everything and compare) |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-elf.sh FILE` | `readelf` (does not start the program) |
