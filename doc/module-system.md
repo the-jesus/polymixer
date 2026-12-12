@@ -309,10 +309,12 @@ class PNG(Format):
 | Find foreign regions, merge them, create head/tail chunks, fill in lengths, keep checksums current | library module `envelope` |
 | Second placement round, `before=` / `after=`, `watch` / `patch` | core |
 
-The library (`polymixer/modules/envelope.py`) is used by `png`, `wav`, `mp4` and `mkv`. It
-makes one envelope that spans all foreign bytes. Several envelopes with the
-format's own blocks in between (point 3) are not built; no module needs them
-so far. A format with a small limit like JPEG would.
+The library (`polymixer/modules/envelope.py`) is used by `png`, `wav`, `mp4` and
+`mkv`. `close` makes one envelope that spans all foreign bytes; `spread` makes
+several, with the format's own blocks in the gaps between (point 3). Only `mkv`
+uses `spread` so far. `png` and `wav` could as well, but their main block (all
+`IDAT` chunks, `data`) cannot be divided and seldom fits into a gap. For `mp4`,
+the offset tables would have to follow each block.
 
 ## 9. Cleanup along the way
 

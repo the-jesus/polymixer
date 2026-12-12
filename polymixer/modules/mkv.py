@@ -4,12 +4,16 @@ Matroska files (WebM is a subset) consist of nested EBML *elements*: an id, a
 size and the content, id and size with a variable number of bytes. On the top
 level there are two: the EBML header, which names the file type, and the
 segment, which holds everything else. Readers skip ``Void`` elements, but not
-between these two, so there are two places for ours (``--mkv-place``)::
+between these two, so there are several places for ours (``--mkv-place``)::
 
+    spread:   EBML header | Segment [ Void: ... | Tracks, Cluster | Void: ... | Cluster, ... | Void ]
     segment:  EBML header | Segment [ Void: other formats' bytes | Tracks, Cluster, ... | Void ]
     header:   EBML header [ ..., Void: other formats' bytes ] | Segment [ Tracks, ... | Void ]
 
-``segment`` is where ordinary files have Void elements, too. ``header`` leaves
+``spread`` uses the gaps between the other formats' bytes (e.g. the bad blocks
+of a TrueCrypt container) for the video itself. The elements keep their order
+and are not divided, so a gap has to be as large as a cluster, which usually
+holds a few seconds. ``segment`` makes one large Void. ``header`` leaves
 all positions in the segment as they are, since they count from its start, but
 a header of that size is unusual, and Chromium refuses it.
 
@@ -120,9 +124,10 @@ class MKV(Format):
 
     def options(self, opts: Options) -> None:
         opts.add("file", required=True, metavar="FILE", help="Source MKV or WebM file (also MKA).")
-        opts.add("place", choices=("segment", "header"), default="segment",
-                 help="Where to hide the other formats: at the start of the segment, as usual for "
-                      "Void elements (default), or in the EBML header, which keeps the positions "
+        opts.add("place", choices=("spread", "segment", "header"), default="spread",
+                 help="Where to hide the other formats: in several Void elements, with parts of the "
+                      "video in the gaps between (default); in one at the start of the segment; or "
+                      "in the EBML header, which keeps the positions "
                       "in the segment unchanged, but Chromium refuses it.")
 
     # -- reading ------------------------------------------------------------
@@ -139,7 +144,7 @@ class MKV(Format):
 
         # The size of the segment is known last, so reserve 8 bytes for it.
         self.segment_head = SEGMENT + (size_field(0) if self.segment.known else b"\x01" + b"\xff" * 7)
-        if self.opts.place == "segment":
+        if self.opts.place != "header":
             # As short as possible: together with the heads behind it, the
             # header should fit into a TrueCrypt salt.
             start = EBML + short_size(len(header)) + header + self.segment_head
@@ -176,52 +181,57 @@ class MKV(Format):
     # -- writing ------------------------------------------------------------
 
     def wrap(self, layout: Layout) -> List[Chunk]:
-        chunks = self.envelope.close(layout)
-        pos = self.envelope.end
+        # Positions have a fixed width, so the sizes are known before them.
+        sizes = [
+            len(self._rewrite(e, lambda value: 0)) if e.id in (SEEK_HEAD, CUES) else e.end - e.start
+            for e in self.elements
+        ]
+        if self.opts.place == "spread":
+            chunks, places = self.envelope.spread(layout, sizes)
+            end = self.envelope.end
+        else:
+            chunks, places = self.envelope.close(layout), []
+            end = self.envelope.end
+            if self.opts.place == "header":
+                self.start.patch(4, size_field(end - 12))
+                self.segment_chunk = Chunk(self.segment_head, at=end)
+                chunks.append(self.segment_chunk)
+                end += len(self.segment_head)
+            for size in sizes:
+                places.append(end)
+                end += size
         if self.opts.place == "header":
-            self.start.patch(4, size_field(self.envelope.end - 12))
-            chunks.append(Chunk(self.segment_head, at=pos))
-            self.segment_chunk, self.segment_at = chunks[-1], 0
-            pos += len(self.segment_head)
-            self.content_at = pos
+            self.segment_at = 0
+            self.content_at = self.segment_chunk.at + len(self.segment_head)
         else:
             self.segment_chunk = self.start
             self.content_at = self.start.size
 
-        # Positions count from the start of the segment's content. First find
-        # out where every element goes, then write those that mention it.
+        # Positions count from the start of the segment's content.
         old = [e.start - self.segment.content for e in self.elements]
-        new, at = [], pos - self.content_at
-        for e in self.elements:
-            new.append(at)
-            at += len(self._rewrite(e, lambda value: 0)) if e.id in (SEEK_HEAD, CUES) else e.end - e.start
 
         def moved(position: int) -> int:
             index = max(bisect_right(old, position) - 1, 0)
-            return position - old[index] + new[index]
+            return position - old[index] + places[index] - self.content_at
 
-        raw_from = None  # start of a run of elements that stay as they are
-        for e in [*self.elements, None]:
-            rewrite = e is None or e.id in (SEEK_HEAD, CUES)
-            if raw_from is not None and rewrite:
-                raw = Chunk(self.data[raw_from:e.start if e else self.elements[-1].end], at=pos)
-                for offset in stale:
-                    raw.patch(offset - raw_from, VOID)
-                chunks.append(raw)
-                pos += raw.size
-                raw_from = None
-            if e is None:
-                break
-            if rewrite:
-                chunks.append(Chunk(self._rewrite(e, moved), at=pos))
-                pos += chunks[-1].size
+        raw_end = None  # of the last chunk, if the source continues there
+        for e, place in zip(self.elements, places):
+            if e.id in (SEEK_HEAD, CUES):
+                chunks.append(Chunk(self._rewrite(e, moved), at=place))
+                raw_end = None
                 continue
-            if raw_from is None:
-                raw_from, stale = e.start, []
-            if e.id == CLUSTER:
-                stale += self._cluster_position(e)
+            stale = self._cluster_position(e) if e.id == CLUSTER else []
+            if raw_end == place and not stale:
+                # One chunk for a run of elements that stay as they are.
+                chunks[-1] = Chunk(self.data[run_from:e.end], at=chunks[-1].at)
+            else:
+                run_from = e.start
+                chunks.append(Chunk(self.data[e.start:e.end], at=place))
+                for offset in stale:
+                    chunks[-1].patch(offset - e.start, VOID)
+            raw_end = None if stale else place + e.end - e.start
 
-        self.trailing = Chunk(void_head(0), at=pos)
+        self.trailing = Chunk(void_head(0), at=end)
         return [*chunks, self.trailing]
 
     def _rewrite(self, parent: Element, moved: Callable[[int], int]) -> bytes:

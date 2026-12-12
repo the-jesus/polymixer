@@ -21,7 +21,7 @@ from polymixer.modules.mkv import (CLUSTER, CRC, CUES, EBML, MKV, NESTED, POSITI
 from test_integration import header_magic, run
 
 SAMPLE = SAMPLES / "sample.webm"
-PLACES = ("segment", "header")
+PLACES = ("spread", "segment", "header")
 UNKNOWN = b"\x01" + b"\xff" * 7
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
@@ -104,6 +104,21 @@ def live(data: bytes) -> bytes:
         for e in elements if e.id not in (SEEK_HEAD, CUES, VOID)
     )
     return data[:header.end] + SEGMENT + UNKNOWN + body
+
+
+def test_spread_puts_the_video_into_gaps():
+    source = SAMPLE.read_bytes()
+    blocks = [Chunk(bytes([i + 1]) * 1000, at=100 + i * 9000) for i in range(5)]
+    out = mix(SAMPLE, "spread", Block(*blocks, Chunk(b"trailer", at=-7)))
+    assert targets(out) == targets(source)
+    assert media(out) == media(source)
+
+    elements = parse(out)[2]
+    clusters = [e for e in elements if e.id == CLUSTER]
+    assert clusters[0].start < blocks[-1].start  # the video begins between the blocks
+    for block in blocks:
+        assert any(e.id == VOID and e.content <= block.start and block.end <= e.end for e in elements)
+    assert len(out) < len(mix(SAMPLE, "segment", Block(*(Chunk(b.data, at=b.at) for b in blocks))))
 
 
 @pytest.mark.parametrize("place", PLACES)

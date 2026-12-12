@@ -21,9 +21,12 @@ examples, ``mp4.py`` a larger one)::
 
     def finalize(self, layout):
         self.envelope.finalize(layout)
+
+``close`` makes a single envelope around everything. ``spread`` makes several
+and puts the format's own blocks into the gaps between, see ``mkv.py``.
 """
 
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from polymixer.chunk import Chunk
 from polymixer.layout import Layout
@@ -31,12 +34,16 @@ from polymixer.module import Format, Library
 
 
 class OpenEnvelope:
-    """One envelope of ``owner``; made by :meth:`Envelope.open`."""
+    """One envelope of ``owner``; made by :meth:`Envelope.open`.
+
+    :meth:`spread` may add more of the same kind behind it.
+    """
 
     def __init__(self, owner: Format, at: int, head_size: int, head: Callable[[int], bytes],
                  tail_size: int, tail: Optional[Callable[[List[memoryview]], bytes]],
                  max_content: Optional[int], multiple: int):
         self.owner = owner
+        self._style = head_size, head, tail_size, tail, max_content, multiple
         self._make_head = head
         self._tail_size = tail_size
         self._make_tail = tail
@@ -53,6 +60,7 @@ class OpenEnvelope:
         self.content_end: Optional[int] = None
         #: Where the format's own data continues; set by :meth:`close`.
         self.end: Optional[int] = None
+        self._all = [self]
 
     def close(self, layout: Layout) -> List[Chunk]:
         """Size the envelope; call it from ``wrap()`` and return the result.
@@ -62,20 +70,79 @@ class OpenEnvelope:
         them: it ends up behind everything else, after the format's last
         block, where no reader looks any more.
         """
-        foreign = [chunk for chunk in layout.chunks() if chunk.module is not self.owner and chunk.start >= 0]
-        if not foreign:
-            raise Exception(f"{self.owner.name}: no foreign bytes to wrap -- combine it with another module")
-        begin = min(chunk.start for chunk in foreign)
-        if begin < self.content_begin:
-            raise Exception(f"{self.owner.name}: foreign bytes at {begin} precede the envelope's "
-                            f"content (from {self.content_begin})")
+        chunks, _ = self.spread(layout, [])
+        return chunks
 
-        size = max(chunk.end for chunk in foreign) - self.content_begin
-        size += -size % self._multiple
+    def spread(self, layout: Layout, sizes: Sequence[int]) -> Tuple[List[Chunk], List[int]]:
+        """Like :meth:`close`, but put the format's own blocks into the gaps.
+
+        ``sizes`` are the sizes of all remaining blocks of the format, in
+        order. Wherever the next ones fit between two foreign chunks, the
+        envelope ends, the blocks follow, and another envelope begins. What
+        is left over comes after the last envelope. Returns the envelopes'
+        chunks and the position of every block; :attr:`end` is the end of the
+        last one.
+        """
+        regions = self._foreign_regions(layout)
+        chunks: List[Chunk] = []
+        positions: List[int] = []
+        todo = list(reversed(sizes))
+        envelope = self
+        self._all = [self]
+
+        free_from = self.content_begin
+        for begin, end in regions:
+            # Where blocks can go: behind this envelope, if it ends here, and
+            # in front of the head of the next one.
+            pos = envelope._end_for(free_from)
+            limit = begin - len(self.head.data)
+            if todo and pos + todo[-1] <= limit:
+                chunks += envelope._close_at(free_from)
+                while todo and pos + todo[-1] <= limit:
+                    positions.append(pos)
+                    pos += todo.pop()
+                envelope = OpenEnvelope(self.owner, pos, *self._style)
+                self._all.append(envelope)
+                chunks.append(envelope.head)
+            free_from = end
+
+        chunks += envelope._close_at(free_from)
+        self.end = envelope.end
+        while todo:
+            positions.append(self.end)
+            self.end += todo.pop()
+        return chunks, positions
+
+    def _foreign_regions(self, layout: Layout) -> List[Tuple[int, int]]:
+        """The ranges other modules occupy, in order, adjacent ones joined."""
+        regions: List[Tuple[int, int]] = []
+        for chunk in layout.chunks():
+            if chunk.module is self.owner or chunk.start < 0:
+                continue
+            if regions and regions[-1][1] == chunk.start:
+                regions[-1] = regions[-1][0], chunk.end
+            else:
+                regions.append((chunk.start, chunk.end))
+        if not regions:
+            raise Exception(f"{self.owner.name}: no foreign bytes to wrap -- combine it with another module")
+        if regions[0][0] < self.content_begin:
+            raise Exception(f"{self.owner.name}: foreign bytes at {regions[0][0]} precede the envelope's "
+                            f"content (from {self.content_begin})")
+        return regions
+
+    def _size_for(self, end: int) -> int:
+        """The size of the content if it has to reach ``end``."""
+        size = end - self.content_begin
+        return size + -size % self._multiple
+
+    def _end_for(self, end: int) -> int:
+        return self.content_begin + self._size_for(end) + self._tail_size
+
+    def _close_at(self, end: int) -> List[Chunk]:
+        size = self._size_for(end)
         if self._max_content is not None and size > self._max_content:
             raise Exception(f"{self.owner.name}: the other modules' data needs {size} bytes, but the "
                             f"format can hide at most {self._max_content}")
-
         self.content_end = self.content_begin + size
         self.end = self.content_end + self._tail_size
         self.head.patch(0, self._make_head(size))
@@ -85,9 +152,10 @@ class OpenEnvelope:
         return [self._tail]
 
     def finalize(self, layout: Layout) -> None:
-        """Keep the tail up to date; call it from ``finalize()``."""
-        if self._tail is not None:
-            layout.watch(self.content_begin, self.content_end, self._update_tail)
+        """Keep the tails up to date; call it from ``finalize()``."""
+        for envelope in self._all:
+            if envelope._tail is not None:
+                layout.watch(envelope.content_begin, envelope.content_end, envelope._update_tail)
 
     def _update_tail(self, layout: Layout) -> None:
         self._tail.patch(0, self._make_tail(layout.blocks(self.content_begin, self.content_end)))

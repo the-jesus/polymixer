@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 239 tests
+python -m pytest              # 287 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -82,9 +82,9 @@ trailing data needing no envelope (section 8, point 5); `tests/test_png.py`
 covers PNG, including the TrueCrypt-new-salt case in both module orders,
 which now works instead of being rejected.
 
-Since then, the envelope has moved into the library `envelope`, which `wav`
-uses as well. "Several foreign regions get several envelopes, with the format's
-own blocks in between" (section 8, point 3) is not built; neither needs it.
+Since then, the envelope has moved into the library `envelope`, which all
+sequential formats use. It can also make several envelopes with the format's
+own blocks in between (section 8, point 3); so far only `mkv` does this.
 
 ### Known smaller issues
 

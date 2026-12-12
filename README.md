@@ -111,10 +111,17 @@ doubles as the ZIP archive comment.
 ## MKV and WebM notes
 - One module for both, including live recordings without sizes or an index.
 - `--mkv-place` chooses where the foreign bytes go:
-  - `segment` (default): at the start of the segment. Works in FFmpeg, mpv,
-    VLC, GStreamer, MKVToolNix, Firefox and Chromium.
-  - `header`: in the EBML header. The positions in the segment stay as they
-    are, but Chromium refuses such files.
+  - `spread` (default): several `Void` elements, with the video in the gaps
+    between the other formats' bytes. It can disappear completely into the bad
+    blocks of a TrueCrypt container. A gap has to be as large as a cluster of
+    the video, i.e. usually a few seconds; `mkvmerge --cluster-length` makes
+    smaller ones.
+  - `segment`: one `Void` at the start of the segment, then the video.
+  - `header`: one in the EBML header. The positions in the segment stay as
+    they are, but Chromium refuses such files.
+- The first two work in FFmpeg, mpv, VLC, GStreamer, MKVToolNix, Firefox and
+  Chromium. Chromium may not know the length of a live recording that does not
+  state it.
 
 ## Large files
 Input files are mapped instead of loaded (all but PDF and PNG), and the output

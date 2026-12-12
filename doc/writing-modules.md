@@ -165,6 +165,9 @@ class WAV(Format):
 - `wrap(layout)` runs after `chunks()` of *all* modules has been placed.
   `close` measures the foreign bytes there, and your own remaining blocks
   follow at `envelope.end`.
+- If your format consists of many independent blocks, use `spread(layout, sizes)`
+  instead of `close`. It puts your blocks into the gaps between foreign bytes
+  where they fit, and returns their positions (see `mkv.py`).
 
 `wrap()` is not limited to envelopes: return chunks from it whenever their size
 depends on where others are. If you also need to know what the other modules
