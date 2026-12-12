@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 138 tests
+python -m pytest              # 155 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -29,12 +29,9 @@ In order of priority:
    bytes) into a `Library` module instead of duplicating them.
 3. **Fillers from modules** (section 7 of the concept): a module offering
    extra fillers for `-f` is designed but not implemented.
-4. **ext2 has no end-to-end test** and there is no ext2 sample image; only
-   the bad-block arithmetic is unit-tested. Likewise there is no sample
-   bad-block list for the TrueCrypt bad-block path.
-5. **Optional PDF "stealth" mode:** wrap foreign bytes in dummy PDF stream
+4. **Optional PDF "stealth" mode:** wrap foreign bytes in dummy PDF stream
    objects so a linear scan sees a clean PDF.
-6. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
+5. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
    a cascade cannot be re-salted; the native code only knows AES-XTS.
 
 ### Done: the PNG module, and an extra placement round

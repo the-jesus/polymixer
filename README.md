@@ -75,6 +75,24 @@ doubles as the ZIP archive comment.
 - `-f zero` keeps the PDF tidy, because NUL bytes are PDF whitespace.
 - `tools/check-pdf.sh FILE` validates a file with all four readers.
 
+## Encrypted container notes
+- The header of a hidden volume (512 bytes at 64 KiB) is always carried over:
+  without its password nobody can tell whether there is one. If you know there
+  is none, or do not need it, `--truecrypt-no-hidden` gives that space to the
+  other formats. This frees only the header: the backup header near the end of
+  the container stays, so it does not reliably destroy a hidden volume.
+- With `--truecrypt-password`, the bad blocks of the filesystem inside the
+  container (ext2/3/4, FAT) are read automatically and left free for other
+  formats; `--truecrypt-badblocks-file` replaces that list. Do not combine bad
+  blocks with a hidden volume that covers them: other formats would overwrite
+  parts of it.
+
+## Filesystem notes
+- `ext2` reads the bad blocks of ext2/3/4 and FAT12/16/32 images from the image
+  itself and leaves them free for other formats. Create such an image with
+  `mkfs.ext2 -l LIST` or `mkfs.vfat -l LIST`.
+- `--ext2-badblocks-file` replaces that list, e.g. for other filesystems.
+
 ## Modules
 A module is a file `<name>.py` or a package `<name>/` in a module directory;
 its name is the file name. The bundled modules live in `polymixer/modules/`;
@@ -85,7 +103,7 @@ package: `pdf/` keeps its PDF reader in `pdf/parser.py`.
 There are two kinds of modules:
 - **Formats** contribute chunks to the output: `zip`, `pdf`, `truecrypt`
   (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `ext2` (and other
-  block filesystems via bad-block lists), `shell`, `png` (wraps the foreign
+  block filesystems, using their bad blocks), `shell`, `png` (wraps the foreign
   bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
@@ -208,7 +226,7 @@ programs for each format, read-only and without root:
 |---|---|
 | `check-zip.sh FILE [-l]` | `zip -T`, `unzip -t` (`-l`: list the entries) |
 | `check-pdf.sh FILE` | qpdf, Poppler, MuPDF and Ghostscript |
-| `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header) |
+| `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-ext2.sh FILE` | `fsck.ext2 -n`, `debugfs` (lists the root directory) |
 
 `tools/make_sample_*.py` regenerate the files in `samples/`.

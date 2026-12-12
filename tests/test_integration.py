@@ -1,5 +1,6 @@
 """End-to-end tests driving the real CLI (python -m polymixer ...)."""
 
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -8,7 +9,7 @@ from hashlib import pbkdf2_hmac
 import pytest
 
 from conftest import ROOT, SAMPLES
-from polymixer.modules.truecrypt import PRFS, HEADER_SIZE
+from polymixer.modules.truecrypt import PRFS, HEADER_SIZE, HIDDEN_HEADER, TrueCrypt
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -76,6 +77,101 @@ def test_truecrypt_resalt_roundtrip_veracrypt(tmp_path):
         "--truecrypt-new-salt", "--truecrypt-password=test",
         f"--truecrypt-file={SAMPLES / 'sample.vc'}")
     assert header_magic(out.read_bytes()) == b"VERA"
+
+
+def container_with_hidden_volume(path):
+    """sample.tc with a second header at 64 KiB, under the password "hidden"."""
+    blob = bytearray((SAMPLES / "sample.tc").read_bytes())
+    module = TrueCrypt()
+    clear, prf = module._decrypt_header(bytes(blob[64:512]), b"test", bytes(blob[0:64]))
+    salt = bytes(range(64))
+    blob[HIDDEN_HEADER:HIDDEN_HEADER + 512] = salt + module._encrypt_header(clear, b"hidden", salt, prf)
+    path.write_bytes(blob)
+
+
+def hidden_magic(blob: bytes):
+    return header_magic(blob[HIDDEN_HEADER:HIDDEN_HEADER + 512], b"hidden")
+
+
+@pytest.mark.parametrize("resalt", [(), ("--truecrypt-new-salt", "--truecrypt-password=test")])
+def test_truecrypt_keeps_hidden_volume(tmp_path, resalt):
+    source, out = tmp_path / "hidden.tc", tmp_path / "out.bin"
+    container_with_hidden_volume(source)
+    run("-m", "zip", "truecrypt", "-o", str(out), "-f", "random",
+        f"--zip-file={SAMPLES / 'sample.zip'}", f"--truecrypt-file={source}", *resalt)
+    blob = out.read_bytes()
+    assert hidden_magic(blob) == b"TRUE"
+    assert header_magic(blob) == b"TRUE"
+    with zipfile.ZipFile(out) as archive:
+        assert archive.testzip() is None
+
+
+def xts_sectors(key: bytes, data: bytes, encrypt: bool) -> bytes:
+    """En- or decrypt a volume's data region, which starts at HEADER_SIZE."""
+    out = bytearray()
+    for pos in range(0, len(data), 512):
+        tweak = ((HEADER_SIZE + pos) // 512).to_bytes(16, "little")
+        cipher = Cipher(algorithms.AES(key), modes.XTS(tweak), backend=default_backend())
+        out += (cipher.encryptor() if encrypt else cipher.decryptor()).update(data[pos:pos + 512])
+    return bytes(out)
+
+
+@pytest.mark.parametrize("name", ["sample.tc", "sample.vc"])
+def test_truecrypt_badblocks_from_inner_filesystem(tmp_path, name):
+    if shutil.which("mkfs.ext2") is None:
+        pytest.skip("mkfs.ext2 not installed")
+    blob = bytearray((SAMPLES / name).read_bytes())
+    clear, _ = TrueCrypt()._decrypt_header(bytes(blob[64:512]), b"test", bytes(blob[0:64]))
+    key = clear[192:256]
+    region = slice(HEADER_SIZE, len(blob) - HEADER_SIZE)
+
+    listing, image = tmp_path / "bad.txt", tmp_path / "fs.img"
+    listing.write_text("".join(f"{block}\n" for block in range(100, 500)))
+    image.write_bytes(bytes(region.stop - region.start))
+    subprocess.run(["mkfs.ext2", "-q", "-F", "-b", "1024", "-l", str(listing), str(image)], check=True)
+    blob[region] = xts_sectors(key, image.read_bytes(), encrypt=True)
+    source, out = tmp_path / "bad.tc", tmp_path / "out.bin"
+    source.write_bytes(blob)
+
+    run("-m", "zip", "truecrypt", "-o", str(out), "-f", "random",
+        f"--zip-file={SAMPLES / 'sample.zip'}", f"--truecrypt-file={source}",
+        "--truecrypt-password=test", "--truecrypt-new-salt")
+
+    result = out.read_bytes()
+    assert header_magic(result) == (b"TRUE" if name == "sample.tc" else b"VERA")
+    with zipfile.ZipFile(out) as archive:
+        assert archive.testzip() is None
+        assert all(entry.header_offset < HEADER_SIZE + 500 * 1024 for entry in archive.infolist())
+        assert any(entry.header_offset >= HEADER_SIZE + 100 * 1024 for entry in archive.infolist())
+    # The filesystem inside is intact, apart from what its bad blocks contain.
+    image.write_bytes(xts_sectors(key, result[region], encrypt=False))
+    check = subprocess.run(["fsck.ext2", "-n", "-f", str(image)], capture_output=True, text=True)
+    assert check.returncode == 0, check.stdout + check.stderr
+
+
+def test_truecrypt_keeps_a_partial_last_block(tmp_path):
+    source, out = tmp_path / "odd.tc", tmp_path / "out.bin"
+    source.write_bytes((SAMPLES / "sample.tc").read_bytes() + b"x" * 512)
+    run("-m", "truecrypt", "-o", str(out), f"--truecrypt-file={source}", "--truecrypt-blocksize=4096")
+    assert out.read_bytes()[HEADER_SIZE:] == source.read_bytes()[HEADER_SIZE:]
+
+
+def test_truecrypt_wrong_password_is_reported(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-m", "polymixer", "-m", "truecrypt", "-o", str(tmp_path / "out"),
+         f"--truecrypt-file={SAMPLES / 'sample.tc'}", "--truecrypt-password=wrong"],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "wrong password?" in result.stderr
+
+
+def test_truecrypt_no_hidden_frees_the_header(tmp_path):
+    source, out = tmp_path / "hidden.tc", tmp_path / "out.bin"
+    container_with_hidden_volume(source)
+    run("-m", "truecrypt", "-o", str(out), f"--truecrypt-file={source}", "--truecrypt-no-hidden")
+    blob = out.read_bytes()
+    assert blob[HIDDEN_HEADER:HIDDEN_HEADER + 512] == bytes(512)
+    assert header_magic(blob) == b"TRUE"
 
 
 # Both orders must work: TrueCrypt watches its salt, so it re-encrypts after
