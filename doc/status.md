@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 192 tests
+python -m pytest              # 201 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -25,13 +25,7 @@ In order of priority:
    objects so a linear scan sees a clean PDF.
 3. **Native VeraCrypt with other ciphers:** volumes using Twofish, Serpent or
    a cascade cannot be re-salted; the native code only knows AES-XTS.
-4. **Tests for encrypted PDFs.** They already work: checked by hand with a
-   user password, RC4 (40 and 128 bit) and AES (128 and 256 bit), with and
-   without object streams, in all four readers. Missing are tests for this
-   (`qpdf --encrypt` makes the input) and a password argument for
-   `tools/check-pdf.sh`. Hybrid PDFs (an xref table plus `/XRefStm`) are
-   untested as well.
-5. **New formats.** Tried by hand with random foreign bytes, best first:
+4. **New formats.** Tried by hand with random foreign bytes, best first:
    - **MP4**: a `free` box, content from byte 40; `stco`/`co64` offsets have to
      be adjusted.
    - **ISO 9660**: the first 32 KiB are unused. Together with TrueCrypt, the
@@ -41,7 +35,6 @@ In order of priority:
    - **tar**: foreign bytes as a member; its header collides with TrueCrypt's.
    - **ELF** (not tried): the ELF64 header is as large as the TrueCrypt salt.
      Needs aligned chunks in the core.
-6. **No CI.**
 
 ### Done: the PNG module, and an extra placement round
 

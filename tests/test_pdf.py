@@ -17,10 +17,10 @@ needs_readers = pytest.mark.skipif(
 )
 
 
-def readers_ok(path, pages=2):
+def readers_ok(path, pages=2, password=""):
     """True if every reader accepts the file and finds the sample text."""
     result = subprocess.run(
-        [str(ROOT / "tools" / "check-pdf.sh"), str(path)],
+        [str(ROOT / "tools" / "check-pdf.sh"), str(path), "Polymixer sample page", password],
         capture_output=True, text=True,
     )
     return result.stdout.strip() == f"qpdf=ok poppler={pages} mupdf={pages} gs={pages}", result.stdout
@@ -206,6 +206,84 @@ def test_pdf_header_window_zero_pins_offset_zero(tmp_path):
     run("-m", "pdf", "-o", str(out), "--pdf-header-window=0",
         f"--pdf-file={SAMPLES / 'sample.pdf'}")
     assert out.read_bytes().startswith(b"%PDF-1.4")
+
+
+# -- encrypted and hybrid input ---------------------------------------------
+
+def mupdf_needs_header_first(tmp_path):
+    """Older MuPDF versions (1.23) repair any file that does not start with
+    %PDF, even an otherwise intact one. That fails with encrypted object
+    streams, whatever we write."""
+    probe = tmp_path / "probe.pdf"
+    probe.write_bytes(b"junk\n" + (SAMPLES / "sample.pdf").read_bytes())
+    result = subprocess.run(["mutool", "show", str(probe), "trailer"], capture_output=True, text=True)
+    return "repairing" in result.stderr
+
+
+@needs_readers
+@pytest.mark.parametrize("object_streams", ["disable", "generate"])
+@pytest.mark.parametrize("encryption", [
+    ("40",), ("128", "--use-aes=n"), ("128", "--use-aes=y"), ("256",),
+], ids=["rc4-40", "rc4-128", "aes-128", "aes-256"])
+def test_encrypted_pdf(tmp_path, encryption, object_streams):
+    # Objects are copied as they are, so they must keep their numbers (part of
+    # the key) and the trailer its /Encrypt and /ID.
+    source, out = tmp_path / "in.pdf", tmp_path / "out.pdf"
+    subprocess.run(["qpdf", "--allow-weak-crypto", "--encrypt", "secret", "owner", *encryption, "--",
+                    f"--object-streams={object_streams}", str(SAMPLES / "sample.pdf"), str(source)], check=True)
+    args = ("-o", str(out), "-f", "random", f"--zip-file={SAMPLES / 'sample.zip'}", f"--pdf-file={source}")
+
+    run("-m", "zip", "pdf", *args)             # header at byte 0
+    ok, report = readers_ok(out, password="secret")
+    assert ok, report
+    ok, report = readers_ok(out, password="wrong")
+    assert report.strip() == "qpdf=FAIL poppler=0 mupdf=0 gs=0"
+
+    run("-m", "shell", "zip", "pdf", *args, f"--shell-file={SAMPLES / 'sample.sh'}")
+    ok, report = readers_ok(out, password="secret")
+    if object_streams == "generate" and mupdf_needs_header_first(tmp_path):
+        ok = report.startswith("qpdf=ok poppler=2 ") and report.strip().endswith(" gs=2")
+    assert ok, report
+
+
+def hybrid_pdf() -> bytes:
+    """A page whose font sits in an object stream that only /XRefStm mentions."""
+    data, offsets = bytearray(b"%PDF-1.5\n"), {}
+
+    def add(num, body):
+        offsets[num] = len(data)
+        data.extend(b"%d 0 obj\n%s\nendobj\n" % (num, body))
+
+    def stream(keys, content):
+        return b"<< %s /Length %d >>\nstream\n%s\nendstream" % (keys, len(content), content)
+
+    add(1, b"<< /Type /Catalog /Pages 2 0 R >>")
+    add(2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+    add(3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+           b"/Resources << /Font << /F1 5 0 R >> >> >>")
+    add(4, stream(b"", b"BT /F1 12 Tf 20 100 Td (Polymixer sample page 1) Tj ET"))
+    add(6, stream(b"/Type /ObjStm /N 1 /First 4",
+                  b"5 0 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
+    xref_stream = len(data)
+    add(7, stream(b"/Type /XRef /Size 8 /W [1 4 2] /Index [5 1]", bytes([2]) + (6).to_bytes(4, "big") + bytes(2)))
+    table = len(data)
+    data.extend(b"xref\n0 8\n")
+    for num in range(8):
+        entry = (offsets[num], 0, b"n") if num in offsets else (0, 65535, b"f")
+        data.extend(b"%010d %05d %s \n" % entry)
+    data.extend(b"trailer\n<< /Size 8 /Root 1 0 R /XRefStm %d >>\nstartxref\n%d\n%%%%EOF\n" % (xref_stream, table))
+    return bytes(data)
+
+
+@needs_readers
+def test_hybrid_pdf(tmp_path):
+    source, out = tmp_path / "in.pdf", tmp_path / "out.pdf"
+    source.write_bytes(hybrid_pdf())
+    assert read_pdf(source.read_bytes()).compressed == {5: (6, 0)}
+    run("-m", "shell", "pdf", "zip", "-o", str(out), "-f", "random",
+        f"--shell-file={SAMPLES / 'sample.sh'}", f"--zip-file={SAMPLES / 'sample.zip'}", f"--pdf-file={source}")
+    ok, report = readers_ok(out, pages=1)
+    assert ok, report
 
 
 def reader_warnings(path):

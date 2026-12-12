@@ -83,6 +83,10 @@ doubles as the ZIP archive comment.
   is long), so the header may move back a little, and adds a second xref
   section. With the header at byte 0 the setting makes no difference. Some
   readers print a "garbage before header" warning in any case.
+- Older MuPDF versions (e.g. 1.23 in Ubuntu 24.04) repair every file that does
+  not start with `%PDF`. This works for most PDFs, but not for encrypted ones
+  with object streams.
+- Encrypted PDFs stay encrypted and open with the same password.
 - `-f zero` keeps the PDF tidy, because NUL bytes are PDF whitespace.
 - `tools/check-pdf.sh FILE` validates a file with all four readers.
 
@@ -253,7 +257,7 @@ programs for each format, read-only and without root:
 | Script | Checks with |
 |---|---|
 | `check-zip.sh FILE [-l]` | `zip -T`, `unzip -t` (`-l`: list the entries) |
-| `check-pdf.sh FILE` | qpdf, Poppler, MuPDF and Ghostscript |
+| `check-pdf.sh FILE [TEXT] [PASSWORD]` | qpdf, Poppler, MuPDF and Ghostscript |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
 | `check-ext2.sh FILE` | `fsck.ext2 -n`, `debugfs` (lists the root directory) |
