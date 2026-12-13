@@ -4,12 +4,12 @@ import shutil
 import subprocess
 import sys
 import zipfile
-from hashlib import pbkdf2_hmac
 
 import pytest
 
 from conftest import ROOT, SAMPLES
-from polymixer.modules.truecrypt import PRFS, HEADER_SIZE, HIDDEN_HEADER, TrueCrypt
+from polymixer.modules.truecrypt import HEADER_SIZE, HIDDEN_HEADER, TrueCrypt
+from polymixer.modules.truecrypt.keys import prfs
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -27,8 +27,8 @@ def run(*args):
 def header_magic(blob: bytes, password: bytes = b"test"):
     """Return the decrypted volume-header magic (TRUE/VERA) of a container."""
     salt, ciphertext = blob[0:64], blob[64:512]
-    for hash_name, iterations in PRFS:
-        key = pbkdf2_hmac(hash_name, password, salt, iterations, 64)
+    for prf in prfs()[:2]:  # those of the samples
+        key = prf.derive(password, salt)
         cipher = Cipher(algorithms.AES(key), modes.XTS(b"\x00" * 16), backend=default_backend()).decryptor()
         clear = cipher.update(ciphertext) + cipher.finalize()
         if clear[0:4] in (b"TRUE", b"VERA"):

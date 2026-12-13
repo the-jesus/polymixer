@@ -275,6 +275,16 @@ an input.
 - With `--truecrypt-hidden-password`, the same happens for the hidden volume, and
   the rest of it is protected. **Give both passwords if there is a hidden
   volume:** with the outer one alone, other formats may overwrite parts of it.
+- All key derivations of TrueCrypt and VeraCrypt are tried, so a wrong password
+  takes about ten seconds. Whirlpool and Streebog need `libgcrypt`, Argon2id needs
+  the Python package `cryptography` 44 or later and up to 1 GiB of memory.
+  AES is the only cipher.
+- `--truecrypt-pim` and `--truecrypt-keyfiles` belong to the password, like in
+  VeraCrypt. A container can have keyfiles and no password.
+- Other users can see a password on the command line while Polymixer runs, and it
+  stays in the history of the shell. `--truecrypt-password-file=FILE` reads it from
+  a file, and with `-` Polymixer asks for it.
+- The hidden volume has the same options, e.g. `--truecrypt-hidden-keyfiles`.
 - Foreign data can give a hidden volume away: whoever knows the outer password
   sees, for example, parts of a ZIP where only random bytes should be. Marking
   the same blocks as bad in the outer filesystem, too, explains them. It also
@@ -449,7 +459,7 @@ programs for each format, read-only and without root:
 | `check-tiff.sh FILE` | `tiffinfo`: list the pages, decode all of them |
 | `check-zstd.sh FILE` | `zstd` or `lz4`: decompress, list the frames |
 | `check-tar.sh FILE` | `tar` and `bsdtar` (extract everything and compare) |
-| `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump`: which of the four headers open with this password (takes half a minute) |
+| `check-truecrypt.sh FILE [PASSWORD [OPTION...]]` | `cryptsetup tcryptDump`: which of the four headers open with this password (takes half a minute) |
 | `check-elf.sh FILE` | `readelf` (does not start the program) |
 | `check-audio.sh FILE` | MP3, FLAC: tags, FFmpeg decodes everything |
 | `check-7z.sh FILE` | `7z` and `bsdtar`: test and list the archive |

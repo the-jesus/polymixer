@@ -1,8 +1,7 @@
 import os
 import struct
 import sys
-from hashlib import pbkdf2_hmac
-from typing import Iterable, List, Optional, Tuple, Union
+from typing import Iterable, List, Optional, Set, Tuple, Union
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -12,15 +11,7 @@ from polymixer.files import map_file
 from polymixer.layout import Layout
 from polymixer.module import Format, Options
 
-#: Key-derivation functions to try, as ``(hash_name, iterations)``. The first
-#: entry is classic TrueCrypt (RIPEMD-160, 2000 rounds), the second is the
-#: common VeraCrypt default (SHA-512, 500000 rounds). Both container flavours
-#: share the on-disk header layout and the ``TRUE``/``VERA`` magic, so the
-#: right KDF is detected by trying to decrypt the header with each in turn.
-PRFS: List[Tuple[str, int]] = [
-    ("ripemd160", 2000),
-    ("sha512", 500000),
-]
+from .keys import Prf, Unavailable, mix_keyfiles, prfs, read_password
 
 HEADER_SIZE = 128 * 1024  # what is reserved for headers at the start, and again at the end
 SALT_SIZE = 64
@@ -99,9 +90,11 @@ class Volume:
         self.name, self.at, self.option = name, at, option
         self.main = self.backup = False  # which headers are wanted
         self.backup_chunk: Optional[Chunk] = None
-        #: Known if there is a password.
+        #: Known if there is a password; keyfiles are already mixed into it.
+        self.password: Optional[bytes] = None
+        self.prfs: List[Prf] = []  # those to try
         self.clear: Optional[bytes] = None
-        self.prf: Optional[Tuple[str, int]] = None
+        self.prf: Optional[Prf] = None
         self.range: Optional[Range] = None
 
     @property
@@ -148,6 +141,11 @@ class TrueCrypt(Format):
 
     requires = ("badblocks",)
 
+    def __init__(self):
+        super().__init__()
+        #: Key derivations that are missing on this computer.
+        self.unavailable: Set[str] = set()
+
     def options(self, opts: Options) -> None:
         opts.add("file", required=True, metavar="FILE", help="Source TrueCrypt/VeraCrypt container.")
         opts.flag("new-salt", help="Re-encrypt the header with the salt placed in the output.")
@@ -160,14 +158,39 @@ class TrueCrypt(Format):
                  help="The same for the hidden volume. none: it cannot be opened any more.")
         opts.flag("no-hidden", help="Do not keep the hidden volume's main header (512 bytes at 64 KiB); a "
                                     "hidden volume then only opens with its backup header.")
-        opts.add("password", help="Container password: needed for --truecrypt-new-salt, and to read the "
-                                  "bad blocks from the filesystem inside.")
-        opts.add("hidden-password", metavar="PASSWORD",
-                 help="Password of the hidden volume: use the bad blocks of its filesystem, and protect the rest of "
-                      "it from being overwritten.")
+        self._add_password_options(opts, "", "Container password: needed for --truecrypt-new-salt, and to read the "
+                                             "bad blocks from the filesystem inside.")
+        self._add_password_options(opts, "hidden-", "Password of the hidden volume: use the bad blocks of its "
+                                                    "filesystem, and protect the rest of it from being overwritten.")
         self.deps.badblocks.add_options(opts, what="the filesystem inside the container",
                                         note=" Default: with --truecrypt-password, read them from that "
                                              "filesystem (ext2/3/4, FAT, exFAT, NTFS).")
+
+    @staticmethod
+    def _add_password_options(opts: Options, prefix: str, text: str) -> None:
+        opts.add(prefix + "password", metavar="PASSWORD", help=text + " Other users can see it while the program runs.")
+        opts.add(prefix + "password-file", metavar="FILE",
+                 help="Read this password from a file, or ask for it if FILE is -.")
+        opts.add(prefix + "keyfiles", metavar="FILE", nargs="+",
+                 help="Keyfiles, or directories with keyfiles, that belong to this password.")
+        opts.add(prefix + "pim", metavar="NUMBER", type=int, help="VeraCrypt's PIM, if it is not the default.")
+
+    def _read_password(self, volume: Volume, prefix: str) -> None:
+        """Set ``volume.password`` if the options contain one, or keyfiles."""
+        password, path, keyfiles, pim = (
+            getattr(self.opts, prefix + name) for name in ("password", "password_file", "keyfiles", "pim"))
+        option = f"--truecrypt-{prefix.replace('_', '-')}"
+        if password is not None and path:
+            raise Exception(f"{option}password and {option}password-file exclude each other")
+        if pim is not None and pim < 0:
+            raise Exception(f"{option}pim cannot be negative")
+        if path:
+            password = read_password(path, volume.name)
+        if password or keyfiles:
+            volume.password = mix_keyfiles((password or "").encode(), keyfiles or [])
+            volume.prfs = prfs(pim)
+        elif pim:
+            raise Exception(f"{option}pim needs a password")
 
     def setup(self) -> None:
         self.header_chunk = None
@@ -179,8 +202,10 @@ class TrueCrypt(Format):
         if self.opts.no_hidden:
             self.hidden.main = False
 
+        self._read_password(self.outer, "")
+        self._read_password(self.hidden, "hidden_")
         self.reencrypt_key = self.opts.new_salt
-        if self.reencrypt_key and not self.opts.password:
+        if self.reencrypt_key and self.outer.password is None:
             raise Exception("A password is required to re-encrypt the header with a new salt")
         if self.reencrypt_key and not self.outer.main:
             raise Exception("--truecrypt-new-salt changes the main header, but --truecrypt-headers=backup leaves it out")
@@ -192,10 +217,9 @@ class TrueCrypt(Format):
 
         #: Where the backup headers of the source are counted from.
         self.source_end = len(data)
-        if self.opts.password:
-            self._open(self.outer, self.opts.password)
-        if self.opts.hidden_password:
-            self._open(self.hidden, self.opts.hidden_password)
+        for volume in (self.outer, self.hidden):
+            if volume.password is not None:
+                self._open(volume)
 
         outer_range = self.outer.range or (HEADER_SIZE, self.source_end - HEADER_SIZE)
         regions = merge([outer_range, *([self.hidden.range] if self.hidden.range else [])])
@@ -234,21 +258,22 @@ class TrueCrypt(Format):
 
     def _reencrypt(self, layout: Layout) -> None:
         salt = layout.bytes(0, SALT_SIZE)
-        password = self.opts.password.encode()
-        self.header_chunk.patch(0, self._encrypt_header(self.outer.clear, password, salt, self.outer.prf))
+        self.header_chunk.patch(0, self._encrypt_header(self.outer.clear, self.outer.password, salt, self.outer.prf))
 
     # -- the volumes --------------------------------------------------------
 
-    def _open(self, volume: Volume, password: str) -> None:
+    def _open(self, volume: Volume) -> None:
         """Decrypt a header of the source. Every re-encryption reuses the result."""
         for at in (volume.at, self.source_end + volume.backup_at):
-            volume.clear, volume.prf = self._decrypt_at(at, password.encode())
+            volume.clear, volume.prf = self._decrypt_at(at, volume.password, volume.prfs)
             if volume.clear:
                 break
         else:
             raise Exception(
-                "Could not decrypt the TrueCrypt/VeraCrypt header (wrong password?)" if volume is self.outer else
-                "--truecrypt-hidden-password does not open a hidden volume (wrong password, or there is none)")
+                ("Could not decrypt the TrueCrypt/VeraCrypt header (wrong password?)" if volume is self.outer else
+                 "--truecrypt-hidden-password does not open a hidden volume (wrong password, or there is none)")
+                + ". Keyfiles and a PIM have to be given, too, if the volume has them. Only AES is supported."
+                + "".join(f" Not tried: {name}." for name in sorted(self.unavailable)))
         view = DecryptedVolume(self.data, volume.clear)
         volume.range = view.begin, view.begin + view.size
         if view.begin < HEADER_SIZE:
@@ -258,24 +283,23 @@ class TrueCrypt(Format):
         # longer where they should be, but still directly behind the data.
         end = volume.range[1] + HEADER_SIZE
         if volume is self.outer and end < self.source_end \
-                and not self._opens(volume, self.source_end + volume.backup_at, password) \
-                and self._opens(volume, end + volume.backup_at, password):
+                and not self._opens(volume, self.source_end + volume.backup_at) \
+                and self._opens(volume, end + volume.backup_at):
             self.source_end = end
 
     def _header(self, volume: Volume, at: int) -> bytes:
         """The header of the source at ``at``, or a new one if that is damaged."""
         stored = bytes(self.data[at:at + SECTOR])
-        password = self.opts.password if volume is self.outer else self.opts.hidden_password
-        if not password or self._opens(volume, at, password):
+        if volume.password is None or self._opens(volume, at):
             return stored
         print(f"Warning: a header of the {volume.name} in {self.opts.file} is missing or damaged. The output gets "
               "a new one.", file=sys.stderr)
         salt = os.urandom(SALT_SIZE)
-        return salt + self._encrypt_header(volume.clear, password.encode(), salt, volume.prf)
+        return salt + self._encrypt_header(volume.clear, volume.password, salt, volume.prf)
 
-    def _opens(self, volume: Volume, at: int, password: str) -> bool:
+    def _opens(self, volume: Volume, at: int) -> bool:
         """Whether there is another header of this volume at ``at``."""
-        return self._decrypt_at(at, password.encode(), [volume.prf])[0] == volume.clear
+        return self._decrypt_at(at, volume.password, [volume.prf])[0] == volume.clear
 
     def _free_ranges(self, outer_range: Range) -> List[Range]:
         """The bad blocks of both filesystems, as bytes of the file.
@@ -310,23 +334,27 @@ class TrueCrypt(Format):
     # -- cryptography -------------------------------------------------------
 
     @staticmethod
-    def _cipher(password: bytes, salt: bytes, hash_name: str, iterations: int) -> Cipher:
-        key = pbkdf2_hmac(hash_name, password, salt, iterations, 64)
+    def _cipher(password: bytes, salt: bytes, prf: Prf) -> Cipher:
+        key = prf.derive(password, salt)
         return Cipher(algorithms.AES(key), modes.XTS(b"\x00" * 16), backend=default_backend())
 
-    def _decrypt_at(self, at: int, password: bytes, prfs: List[Tuple[str, int]] = PRFS):
+    def _decrypt_at(self, at: int, password: bytes, candidates: List[Prf]):
         header = bytes(self.data[at:at + SECTOR])
-        return self._decrypt_header(header[SALT_SIZE:], password, header[:SALT_SIZE], prfs)
+        return self._decrypt_header(header[SALT_SIZE:], password, header[:SALT_SIZE], candidates)
 
-    def _decrypt_header(self, header: bytes, password: bytes, salt: bytes, prfs: List[Tuple[str, int]] = PRFS):
-        for hash_name, iterations in prfs:
-            decryptor = self._cipher(password, salt, hash_name, iterations).decryptor()
+    def _decrypt_header(self, header: bytes, password: bytes, salt: bytes, candidates: Optional[List[Prf]] = None):
+        """``(clear header, key derivation)``, or ``(None, None)`` if none of them fits."""
+        for prf in prfs() if candidates is None else candidates:
+            try:
+                decryptor = self._cipher(password, salt, prf).decryptor()
+            except Unavailable as error:
+                self.unavailable.add(str(error))
+                continue
             clear = decryptor.update(header) + decryptor.finalize()
             if clear[0:4] in (b"TRUE", b"VERA"):
-                return clear, (hash_name, iterations)
+                return clear, prf
         return None, None
 
-    def _encrypt_header(self, header: bytes, password: bytes, salt: bytes, prf: Tuple[str, int]) -> bytes:
-        hash_name, iterations = prf
-        encryptor = self._cipher(password, salt, hash_name, iterations).encryptor()
+    def _encrypt_header(self, header: bytes, password: bytes, salt: bytes, prf: Prf) -> bytes:
+        encryptor = self._cipher(password, salt, prf).encryptor()
         return encryptor.update(header) + encryptor.finalize()

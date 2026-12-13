@@ -31,7 +31,9 @@ polymixer/modules/      bundled modules
   pdf/                  a module may be a package if it needs several files
     __init__.py
     parser.py           formerly modules/_pdf.py
-  truecrypt.py
+  truecrypt/
+    __init__.py
+    keys.py             from a password to the key of a header
   avi.py
   elf.py
   flac.py

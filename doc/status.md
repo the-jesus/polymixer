@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 620 tests
+python -m pytest              # 649 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -103,6 +103,7 @@ The encrypted containers use the password **`test`**.
 | `sample.tc` | TrueCrypt, 1 MiB, AES-XTS, KDF RIPEMD-160 / 2000 iterations (magic `TRUE`), ext2 inside |
 | `sample.vc` | VeraCrypt, 1 MiB, AES-XTS, KDF SHA-512 / 500000 iterations (magic `VERA`), ext2 inside |
 | `sample-hidden.tc` | TrueCrypt, 768 KiB, with a hidden volume (password `hidden`); bad blocks in both filesystems |
+| `veracrypt-headers.bin` | 16 headers made by VeraCrypt: every key derivation, PIM, keyfiles |
 | `sample.zip` | ZIP with 62 entries, stored and deflated |
 | `sample*.pdf` | plain, object streams, incremental update, linearized |
 | `sample.png` | 64x64 RGB gradient |

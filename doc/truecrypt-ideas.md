@@ -1,7 +1,8 @@
 # Ideas for the truecrypt module
 
 Status: 2026-12-13. Sections 1 to 3 are implemented, except for what is marked
-there; the rest is open. Other option names are proposals.
+there, and "Opening more containers" of section 4 except for the ciphers. The
+rest is open. Other option names are proposals.
 "Tested" means tried with `cryptsetup tcryptDump` 2.8.8 or VeraCrypt 1.26.31 on
 generated containers; nothing was mounted, as that needs root.
 
@@ -193,12 +194,11 @@ keys from fixed labels. Real containers need `os.urandom`.
 
 Needed as soon as a password is used:
 
-- Key derivation: only RIPEMD-160 with 2000 and SHA-512 with 500000 rounds are
-  known. Missing are TrueCrypt's SHA-512 and Whirlpool (1000 rounds), and
-  VeraCrypt's SHA-256, BLAKE2s, Whirlpool, Streebog and Argon2id.
-- PIM and keyfiles.
+- **Done.** All key derivations of TrueCrypt and VeraCrypt. With Argon2id, the
+  length of the key (192 bytes) is part of the computation.
+- **Done.** PIM and keyfiles.
 - Twofish, Serpent, Camellia, Kuznyechik and cascades (see `doc/status.md`).
-- Passwords from a file or a prompt: on the command line, they are visible in
+- **Done.** Passwords from a file or a prompt: on the command line, they are visible in
   the process list and the shell history.
 
 ### More control and checks
@@ -239,7 +239,7 @@ Needed as soon as a password is used:
    and makes `tar` and `sqlite` possible.
 3. **Done.** A sample with a real hidden volume, then `--truecrypt-hidden-password` with
    bad blocks from both filesystems.
-4. More key derivations, PIM, keyfiles, passwords from a file.
+4. **Done.** More key derivations, PIM, keyfiles, passwords from a file.
 5. Marking bad blocks inside a container.
 6. Moving the data, new master key, creating containers, independent volumes.
    These share most of their code.

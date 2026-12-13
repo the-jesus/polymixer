@@ -233,11 +233,12 @@ def test_something_was_appended_to_the_source(tmp_path):
     assert "missing" not in result.stderr
 
 
+# The PIM is there because it makes the attempts much faster.
 @pytest.mark.parametrize("options, message", [
     (("--truecrypt-new-salt", PASSWORDS[0], "--truecrypt-headers=backup"), "leaves it out"),
-    (("--truecrypt-hidden-password=wrong",), "does not open a hidden volume"),
-    (("--truecrypt-hidden-password=test",), "does not open a hidden volume"),
-    (("--truecrypt-password=hidden",), "wrong password?"),
+    (("--truecrypt-hidden-password=wrong", "--truecrypt-hidden-pim=1"), "does not open a hidden volume"),
+    (("--truecrypt-hidden-password=test", "--truecrypt-hidden-pim=1"), "does not open a hidden volume"),
+    (("--truecrypt-password=hidden", "--truecrypt-pim=1"), "wrong password?"),
 ])
 def test_impossible_options_are_reported(tmp_path, options, message):
     assert message in fail(tmp_path, "-m", "truecrypt", f"--truecrypt-file={HIDDEN}", *options)
