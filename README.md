@@ -247,6 +247,31 @@ The output goes to a temporary file in the same directory first and replaces an
 existing file only when it is complete. It may therefore have the same name as
 an input.
 
+## Shell notes
+- The output begins with a few lines that find the script in the file and pipe it
+  into bash. So in the script `$0` is only `bash`.
+- `--shell-header-file=FILE` replaces these lines. `samples/header.sh` puts the name of
+  the output file into `$F`, so that the script can use the other formats in it:
+
+  ```bash
+  polymixer -o poly.sh -m shell zip --zip-file=samples/sample.zip \
+      --shell-file=samples/sample-header.sh --shell-header-file=samples/header.sh
+  ```
+
+- In the header, `@OFFSET@` becomes the position of the script (for `tail -c+`), and
+  `@SIZE@` its size. The header has to end with `exit` or `exec`, because bash would
+  run the other formats as commands otherwise.
+- This header also passes on arguments and standard input:
+
+  ```bash
+  #!/bin/bash
+  F="$0" exec bash <(tail -c+@OFFSET@ "$0") "$@"
+  ```
+
+- `$F` may be a relative path, so use it before any `cd`.
+- Up to 64 bytes (12 of them for `@OFFSET@`) fit together with
+  `--truecrypt-new-salt`; a longer header works with other formats.
+
 ## Encrypted container notes
 - A container has up to four headers, and each is enough to open a volume: the
   main header at the start, that of a hidden volume at 64 KiB, and a backup of
