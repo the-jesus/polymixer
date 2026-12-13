@@ -110,6 +110,18 @@ doubles as the ZIP archive comment.
 - Classic WAV files up to 4 GiB in total, with any sample format. RF64 is not
   supported.
 
+## MP3 and FLAC notes
+- The other formats are in the ID3 tag of an MP3 file (up to 256 MB), or in a
+  metadata block of a FLAC file (up to 16 MB). For more, put the audio into an
+  MKA file and use the module `mkv`: `ffmpeg -i in.flac -c copy out.mka`.
+- Title, cover and so on are kept. If an MP3 file has only the old tag at its end
+  (ID3v1), it becomes a new one at the start.
+- What other formats have at the end of the file comes behind the audio. Some
+  players decode a fraction of a second of noise from it in MP3, and `flac -t`
+  reports an error after it has decoded everything. The less there is, the
+  better: use `--truecrypt-headers=main --truecrypt-hidden-headers=main`.
+- Programs that edit the tags may remove the other formats.
+
 ## WebP notes
 - Lossy, lossless, transparent and animated images. The simple kind of file
   becomes an extended one, because only that has room for other data; the image
@@ -299,7 +311,7 @@ There are two kinds of modules:
 - **Formats** contribute chunks to the output: `zip`, `pdf`, `truecrypt`
   (TrueCrypt and VeraCrypt headers, natively, AES-XTS), `fs` (images of
   ext2/3/4, FAT, exFAT, NTFS and other filesystems, using their bad blocks), `shell`, `wav` (wraps the
-  foreign bytes in a `JUNK` chunk right after the RIFF header), `webp` and `avi` (similar), `mp4` (the same
+  foreign bytes in a `JUNK` chunk right after the RIFF header), `webp` and `avi` (similar), `mp3` (in the ID3 tag), `flac` (in a metadata block), `mp4` (the same
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
   (databases; the other formats are in free pages), `tar` (in members that the
@@ -310,7 +322,7 @@ There are two kinds of modules:
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
   the whole 512-byte header there; `shell`, whose shebang must be the first
-  bytes of the file) cannot share it with the start of a PNG, WAV, WebP, AVI, MP4 or MKV file; `--truecrypt-new-salt`
+  bytes of the file) cannot share it with the start of a PNG, WAV, WebP, AVI, MP3, FLAC, MP4 or MKV file; `--truecrypt-new-salt`
   only reserves bytes 0-63 as a hint, not a real chunk, so their start
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
@@ -361,7 +373,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, WAV, WebP, AVI, MP4, MKV, tar, zstd, and -- not yet implemented -- JPEG): a
+*sequential* (PNG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, zstd, and -- not yet implemented -- JPEG): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
@@ -439,6 +451,7 @@ programs for each format, read-only and without root:
 | `check-tar.sh FILE` | `tar` and `bsdtar` (extract everything and compare) |
 | `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump`: which of the four headers open with this password (takes half a minute) |
 | `check-elf.sh FILE` | `readelf` (does not start the program) |
+| `check-audio.sh FILE` | MP3, FLAC: tags, FFmpeg decodes everything |
 | `check-7z.sh FILE` | `7z` and `bsdtar`: test and list the archive |
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
 | `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n`; exFAT: `fsck.exfat -n`; NTFS: `ntfsfix -n` |

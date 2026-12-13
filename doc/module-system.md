@@ -34,6 +34,7 @@ polymixer/modules/      bundled modules
   truecrypt.py
   avi.py
   elf.py
+  flac.py
   fs.py
   iso.py
   sqlite.py
@@ -45,6 +46,7 @@ polymixer/modules/      bundled modules
   png.py
   wav.py
   webp.py
+  mp3.py
   mp4.py
   mkv.py
   badblocks/            library module, one file per filesystem
@@ -288,6 +290,8 @@ finds its salt, header and data where it expects them.
    | PNG | 8 B | CRC32, 4 B | 2 GiB | not between two `IDAT` chunks |
    | RIFF/WAV, WebP | 8 B | – | 4 GiB | padded to an even length |
    | AVI | 20 B | – | 4 GiB | an `INFO` list, because ffmpeg refuses a large `JUNK` in front |
+   | MP3 | 20 B | – | 256 MiB | a frame in the ID3 tag |
+   | FLAC | 8 B | – | 16 MiB | a metadata block |
    | MP4 | 8 B | – | 4 GiB (64-bit size: more) | |
    | JPEG | 4 B | – | 64 KiB | larger regions need a new head every 64 KiB, *inside* the foreign data |
 
@@ -325,7 +329,7 @@ class PNG(Format):
 | Find foreign regions, merge them, create head/tail chunks, fill in lengths, keep checksums current | library module `envelope` |
 | Second placement round, `before=` / `after=`, `watch` / `patch` | core |
 
-The library (`polymixer/modules/envelope.py`) is used by `png`, `riff` (for `wav`, `webp` and `avi`), `mp4`,
+The library (`polymixer/modules/envelope.py`) is used by `png`, `riff` (for `wav`, `webp` and `avi`), `mp3`, `flac`, `mp4`,
 `mkv`, `tar`, `zstd` and the stealth mode of `pdf`. `close` makes one envelope that spans all foreign bytes; `spread` makes
 several, with the format's own blocks in the gaps between (point 3). The last
 four use `spread`. `png` and `wav` could as well, but their main block (all

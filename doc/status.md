@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 590 tests
+python -m pytest              # 620 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -109,6 +109,7 @@ The encrypted containers use the password **`test`**.
 | `sample.avi` | two seconds of MJPEG and 8-bit sound |
 | `sample.webp` | lossy image, 160x120, simple kind of file |
 | `sample.wav` | half a second of 440 Hz, 8 kHz, 16 bit, mono |
+| `sample.mp3`, `sample.flac` | `sample.wav`, compressed, with a title |
 | `sample.mp4` | one second of H.264 (96x64) and AAC, `moov` at the end |
 | `sample.webm` | one second of VP8 (96x64) and Opus |
 | `sample.iso` | Rock Ridge, Joliet, deep directories, hard links; its boot sector prints "polymixer boots" |
