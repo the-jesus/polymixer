@@ -276,11 +276,8 @@ class ZIP(Format):
         records += self.directory_rest
         count = len(self.entries)
 
-        # End-relative chunks (negative positions) come behind all others, so
-        # the directory cannot end up later than this.
-        placed = layout.chunks()
-        latest = max([0, *(chunk.end for chunk in placed)]) - min([0, *(chunk.start for chunk in placed)])
-        self.zip64 = count >= FULL16 or len(records) >= LIMIT32 or latest >= LIMIT32
+        # Without the directory itself, which therefore cannot end up later.
+        self.zip64 = count >= FULL16 or len(records) >= LIMIT32 or layout.largest_size() >= LIMIT32
 
         self.directory_size = len(records)
         end = bytearray()

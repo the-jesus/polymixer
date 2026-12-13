@@ -9,7 +9,9 @@ Chunk(data, window=(0, 1024), avoid=(1, 80))  # in the window, but not from 1 to
 Chunk(data)                       # anywhere
 Chunk(data, align=2048)           # anywhere, but at a multiple of 2048
 Chunk(data, after=header)         # anywhere behind another chunk
+Chunk(data, at=-512, optional=True)  # exactly there, or not at all
 FillHint(at=0, size=64, filler="random")
+FillHint(at=-64, size=64, filler="random")  # counted from the end of the file
 ```
 
 ``data`` may be ``bytes``, a ``bytearray`` or any buffer (e.g. a slice of a
@@ -28,12 +30,14 @@ Window = Tuple[Optional[int], Optional[int]]
 class Chunk:
     def __init__(self, data, at: Optional[int] = None, window: Optional[Window] = None,
                  after: Optional["Chunk"] = None, tag=None,
-                 avoid: Optional[Tuple[int, int]] = None, align: int = 1):
+                 avoid: Optional[Tuple[int, int]] = None, align: int = 1, optional: bool = False):
         if at is not None and (window is not None or after is not None):
             raise ValueError("a chunk is either fixed (at=) or flexible (window=/after=)")
         if avoid is not None and (at is not None or window is None or window[0] is None
                                   or any(p is not None and p < 0 for p in window)):
             raise ValueError("avoid= needs a window counted from the start of the file")
+        if optional and at is None:
+            raise ValueError("only a fixed chunk (at=) can be optional")
         if align < 1:
             raise ValueError("align= has to be at least 1")
         if align > 1 and (at is not None or any(p is not None and p < 0 for p in window or ())):
@@ -51,6 +55,9 @@ class Chunk:
         self.avoid = avoid
         #: The chunk starts at a multiple of this.
         self.align = align
+        #: Placed after all others, and left out if its place is taken. Then
+        #: :attr:`start` is still None in ``finalize()``.
+        self.optional = optional
         #: Free for the owning module; the core ignores it.
         self.tag = tag
         #: The owning module; set by the core.
@@ -110,12 +117,17 @@ class FillHint:
     """Asks for a particular filler in ``[at, at + size)``.
 
     The range belongs to nobody: other chunks may land in it. Whatever stays
-    free there is filled with ``filler`` instead of the default filler.
+    free there is filled with ``filler`` instead of the default filler. A
+    negative ``at`` counts from the end of the file. With ``extend=True`` the
+    file does not end before the range does, even if nobody uses it.
     """
 
-    def __init__(self, at: int, size: int, filler: str = "random"):
-        if at < 0 or size < 0:
-            raise ValueError("a fill hint needs a non-negative position and size")
+    def __init__(self, at: int, size: int, filler: str = "random", extend: bool = False):
+        if size < 0 or at < 0 < at + size:
+            raise ValueError("a fill hint needs a non-negative size and must not reach across the end of the file")
+        if extend and at < 0:
+            raise ValueError("extend= needs a position counted from the start of the file")
         self.at = at
         self.size = size
         self.filler = filler
+        self.extend = extend

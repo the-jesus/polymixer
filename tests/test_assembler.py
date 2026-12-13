@@ -120,6 +120,28 @@ def test_fill_hint_yields_to_chunks_in_its_range():
     assert out[10:14] == b"XXXX"
 
 
+def test_fill_hint_at_the_end():
+    out = assemble([Chunk(b"START", at=0), Chunk(b"END", at=-50), FillHint(at=-32, size=32, filler="random")])
+    assert len(out) == 5 + 50  # the distance from the end is exact, although nothing is there
+    assert out[5:8] == b"END" and out[8:23] == bytes(15)
+    assert out[23:39] != bytes(16) and out[39:] != bytes(16)
+
+
+def test_fill_hint_can_extend_the_file():
+    assert len(assemble([Chunk(b"x", at=0), FillHint(at=10, size=90, extend=True)])) == 100
+    out = assemble([Chunk(b"x", at=0), FillHint(at=10, size=90, extend=True), Chunk(b"END", at=-3)])
+    assert len(out) == 100 and out.endswith(b"END")
+
+
+def test_optional_chunks_come_last():
+    first, second = Chunk(b"1111", at=-12, optional=True), Chunk(b"2222", at=-4, optional=True)
+    out = assemble([first, second, Chunk(b"0000"), Chunk(b"trailer", at=-7)])
+    assert out == b"0000" + b"1111" + b"\0" + b"trailer"
+    assert first.start == 4 and second.start is None
+    with pytest.raises(ValueError):
+        Chunk(b"x", optional=True)
+
+
 def test_after_places_a_chunk_behind_its_anchor():
     head = Chunk(b"HEAD", window=(0, 100))
     body = Chunk(b"body", after=head)

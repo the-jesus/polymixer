@@ -2,23 +2,42 @@
 # Check a TrueCrypt/VeraCrypt container with cryptsetup.
 # Usage: tools/check-truecrypt.sh FILE [PASSWORD]    (default password: test)
 #
-# Decrypts and shows the volume header; no root needed. With the password of a
-# hidden volume it shows that volume's header.
-set -euo pipefail
+# Decrypts and shows the volume header, and says which of the four headers open
+# with this password: the main and the backup header of the normal and of the
+# hidden volume. No root needed.
+set -uo pipefail
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then echo "usage: $0 FILE [PASSWORD]" >&2; exit 2; fi
 file=$1
 password=${2:-test}
+if [ ! -r "$file" ]; then echo "$file: cannot read it" >&2; exit 2; fi
 
-# cryptsetup tries only one kind at a time: TrueCrypt first, then VeraCrypt,
-# each as a normal and as a hidden volume.
-found=no
-for flag in "" --veracrypt --tcrypt-hidden "--veracrypt --tcrypt-hidden"; do
-    if printf '%s' "$password" | cryptsetup tcryptDump $flag "$file" 2>/dev/null; then
-        found=yes
-        break
-    fi
+# cryptsetup tries only one header and one kind at a time, and a failure takes
+# up to half a minute. So try all of them at once.
+results=$(mktemp -d)
+trap 'rm -r "$results"' EXIT
+places=(main backup hidden-main hidden-backup)
+options=("" "--tcrypt-backup" "--tcrypt-hidden" "--tcrypt-hidden --tcrypt-backup")
+for n in "${!places[@]}"; do
+    for kind in --disable-veracrypt --veracrypt; do
+        # The options have to be split into words.
+        # shellcheck disable=SC2086
+        printf '%s' "$password" | cryptsetup tcryptDump $kind ${options[n]} "$file" \
+            > "$results/${places[n]}$kind" 2>/dev/null &
+    done
 done
-if [ "$found" = no ]; then
+wait
+
+found=()
+for place in "${places[@]}"; do
+    for result in "$results/$place"--*; do
+        [ -s "$result" ] || continue
+        [ ${#found[@]} -gt 0 ] || cat "$result"
+        found+=("$place")
+        break
+    done
+done
+if [ ${#found[@]} -eq 0 ]; then
     echo "$file: no TrueCrypt or VeraCrypt header opens with this password" >&2
     exit 1
 fi
+echo "headers: ${found[*]}"

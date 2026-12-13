@@ -167,8 +167,8 @@ doubles as the ZIP archive comment.
 - Fits together with ZIP, PDF and ISO, and with an ext2/3/4 image if the
   database has pages of 512 or 1024 bytes (`PRAGMA page_size=1024; VACUUM;`) and
   the image has enough bad blocks. The database needs the first 100 bytes of the
-  file, so it cannot be combined with TrueCrypt, PNG or other formats that begin
-  there.
+  file, so it cannot be combined with PNG or other formats that begin there, and
+  with TrueCrypt only with `--truecrypt-headers=backup`.
 - What was in free pages before is not copied. Deleted rows may still be in
   pages that are in use, as in the source; `VACUUM` removes them.
 - `--sqlite-place=keep` leaves the pages where they are. This is needed for
@@ -183,8 +183,8 @@ doubles as the ZIP archive comment.
   than once.
 - `--tar-name NAME` gives them a name of their own instead.
 - Not compressed archives only: unpack `.tar.gz` and the like first.
-- Fits together with ZIP, PDF, ISO and ext2/3/4, but not with TrueCrypt, whose
-  header is where the first tar header has to be.
+- Fits together with ZIP, PDF, ISO and ext2/3/4. With TrueCrypt it needs
+  `--truecrypt-headers=backup`, because both want their header at the start.
 
 ## ELF notes
 - Programs and shared libraries for Linux and other systems with ELF, 32 and 64
@@ -236,16 +236,42 @@ existing file only when it is complete. It may therefore have the same name as
 an input.
 
 ## Encrypted container notes
-- The header of a hidden volume (512 bytes at 64 KiB) is always carried over:
-  without its password nobody can tell whether there is one. If you know there
-  is none, or do not need it, `--truecrypt-no-hidden` gives that space to the
-  other formats. This frees only the header: the backup header near the end of
-  the container stays, so it does not reliably destroy a hidden volume.
+- A container has up to four headers, and each is enough to open a volume: the
+  main header at the start, that of a hidden volume at 64 KiB, and a backup of
+  both 128 and 64 KiB before the end of the file. Polymixer moves the backup headers
+  to the end of the output. This makes the file up to 128 KiB longer.
+- `--truecrypt-headers` and `--truecrypt-hidden-headers` choose which of them the
+  output has:
+
+  | Value | Effect |
+  |---|---|
+  | `auto` (default) | both; the backup header is left out, with a warning, if another format needs its place (e.g. a ZIP with about a thousand files or more) |
+  | `both` | both, or an error |
+  | `main` | only the main header |
+  | `backup` | only the backup header; the place of the main header is free |
+  | `none` | none, only for the hidden volume; it cannot be opened any more |
+
+- `--truecrypt-headers=backup` is for formats that need more than the first 64
+  bytes: `tar` and `sqlite` only work this way. It needs no password. Such a file opens
+  with `veracrypt -m headerbak` or `cryptsetup --tcrypt-backup`. Do not append
+  anything to it, and do not let VeraCrypt restore the main header.
+- Without its password nobody can tell whether there is a hidden volume, so its
+  headers are kept by default. `--truecrypt-no-hidden` leaves out its main header.
 - With `--truecrypt-password`, the bad blocks of the filesystem inside the
   container (ext2/3/4, FAT, exFAT, NTFS) are read automatically and left free
-  for other formats; `--truecrypt-badblocks-file` replaces that list. Do not combine bad
-  blocks with a hidden volume that covers them: other formats would overwrite
-  parts of it.
+  for other formats; `--truecrypt-badblocks-file` replaces that list.
+- With `--truecrypt-hidden-password`, the same happens for the hidden volume, and
+  the rest of it is protected. **Give both passwords if there is a hidden
+  volume:** with the outer one alone, other formats may overwrite parts of it.
+- Foreign data can give a hidden volume away: whoever knows the outer password
+  sees, for example, parts of a ZIP where only random bytes should be. Marking
+  the same blocks as bad in the outer filesystem, too, explains them. It also
+  keeps the outer filesystem from using them.
+- Change the password *before* running Polymixer. VeraCrypt overwrites the whole 64 KiB
+  around each header when it does that, and whatever other formats have there.
+- Two outputs from the same container contain the same encrypted data, so they can
+  be recognized as related, even with a new salt.
+- Only containers with the layout of TrueCrypt 6 or later are supported.
 
 ## Filesystem notes
 - `fs` reads the bad blocks of ext2/3/4, FAT12/16/32, exFAT and NTFS images from
@@ -411,7 +437,7 @@ programs for each format, read-only and without root:
 | `check-tiff.sh FILE` | `tiffinfo`: list the pages, decode all of them |
 | `check-zstd.sh FILE` | `zstd` or `lz4`: decompress, list the frames |
 | `check-tar.sh FILE` | `tar` and `bsdtar` (extract everything and compare) |
-| `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump` (TrueCrypt or VeraCrypt header, normal or hidden volume) |
+| `check-truecrypt.sh FILE [PASSWORD]` | `cryptsetup tcryptDump`: which of the four headers open with this password (takes half a minute) |
 | `check-elf.sh FILE` | `readelf` (does not start the program) |
 | `check-7z.sh FILE` | `7z` and `bsdtar`: test and list the archive |
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |

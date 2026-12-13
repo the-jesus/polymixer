@@ -70,9 +70,12 @@ def test_buffer_data_is_used_without_copying():
     assert chunk.size == 3
 
 
-def test_fill_hint_rejects_negative_values():
+def test_fill_hint_rejects_impossible_ranges():
     FillHint(at=0, size=64)  # fine
+    FillHint(at=-64, size=64)  # up to the end of the file
     with pytest.raises(ValueError):
-        FillHint(at=-1, size=1)
+        FillHint(at=-1, size=2)
+    with pytest.raises(ValueError):
+        FillHint(at=-64, size=64, extend=True)
     with pytest.raises(ValueError):
         FillHint(at=0, size=-1)

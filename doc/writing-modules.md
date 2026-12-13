@@ -96,12 +96,16 @@ Chunk(data, after=other)           # anywhere behind another chunk
 Chunk(data, window=(0, 1024))      # start within the window
 Chunk(data, window=(0, 1024), avoid=(1, 80))   # but not from 1 to 79
 Chunk(data, window=(-65557, -22))  # window counted from the end
+Chunk(data, at=-512, optional=True)            # there if nobody else needs the place
 FillHint(at=0, size=64, filler="random")       # filler for what stays free
+FillHint(at=-64, size=64)                      # the same at the end
+FillHint(at=1000, size=24, extend=True)        # the file has at least 1024 bytes
 ```
 
 - Ask for as little as the format allows. Every `at=` can collide with another
   module, and the user then gets an error.
 - Many small chunks fill gaps better than one large one.
+- An optional chunk that had to give way has `start = None` in `finalize()`.
 - A chunk keeps its size. If a number is known only later, reserve room for it
   (`Chunk(bytes(8), ...)`) and patch it.
 - Large files: use `map_file(path)` from `polymixer.files` instead of reading

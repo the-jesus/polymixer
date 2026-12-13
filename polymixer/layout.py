@@ -74,6 +74,11 @@ class Layout:
         # which usually leave few gaps between them.
         self._free_begin = [float("-inf")]
         self._free_end = [float("inf")]
+        #: Chunks that are placed last, if their place is still free.
+        self.optional: List[Chunk] = []
+        #: The file is at least this long.
+        self.minimum = 0
+        self._end_of_file = 0
         self.watches: List[Watch] = []
         self.log: List[Change] = []
         self._current = None  # module whose finalize/callback is running
@@ -148,11 +153,34 @@ class Layout:
                 return start
         raise LayoutError(f"no free space near the end of the file for {chunk.owner_name()}")
 
+    def place_optional(self) -> None:
+        """Place the optional chunks; those whose place is taken are left out."""
+        for chunk in self.optional:
+            if not self.tree.overlaps(chunk.at, chunk.at + chunk.size):
+                self.place(chunk.at, chunk)
+        self.optional = []
+
+    def largest_size(self) -> int:
+        """How long the file gets if nothing else is added, for ``wrap()``.
+
+        Optional chunks count, although they may be left out.
+        """
+        begins = [0, *(chunk.at for chunk in self.optional)]
+        ends = [0, *(chunk.at + chunk.size for chunk in self.optional)]
+        if not self.tree.is_empty():
+            begins.append(self.tree.begin())
+            ends.append(self.tree.end())
+        return max(max(ends) - min(begins), self.minimum)
+
     def resolve_end_chunks(self) -> List[Chunk]:
-        """Move chunks placed at negative positions behind everything else."""
+        """Move chunks placed at negative positions behind everything else.
+
+        This fixes the size of the file: if a chunk is at -100, exactly 100
+        bytes follow from its start, whether or not a chunk is at the very end.
+        """
+        self._end_of_file = file_size = self.largest_size()
         if self.tree.is_empty() or self.tree.begin() >= 0:
             return []
-        file_size = self.tree.end() - self.tree.begin()
         self.tree.slice(0)
         end_intervals = sorted(self.tree.overlap(self.tree.begin(), 0))
         self.tree.remove_overlap(self.tree.begin(), 0)
@@ -169,13 +197,15 @@ class Layout:
             if interval.begin > last:
                 gaps.append((last, interval.begin))
             last = interval.end
+        if last < self._end_of_file:
+            gaps.append((last, self._end_of_file))
         return gaps
 
     # -- the modules' view --------------------------------------------------
 
     @property
     def size(self) -> int:
-        return self.tree.end() if not self.tree.is_empty() else 0
+        return max(self.tree.end() if not self.tree.is_empty() else 0, self._end_of_file)
 
     def position(self, chunk: Chunk) -> int:
         if chunk.start is None:

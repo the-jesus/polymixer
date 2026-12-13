@@ -124,7 +124,7 @@ def test_png_truecrypt_new_salt_both_orders(tmp_path):
         kinds = [kind for kind, _, _ in chunks]
         assert kinds[0:2] == [b"IHDR", b"prIv"]
         assert kinds[-1] == b"IEND"
-        assert end == len(data)  # no leftover trailing data for truecrypt
+        assert end == len(data) - 128 * 1024  # only the backup headers follow
 
         # The re-salted header decrypts with the KDF that matches the
         # original container (RIPEMD-160 / TrueCrypt), proving the salt

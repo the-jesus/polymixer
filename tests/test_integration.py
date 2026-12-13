@@ -58,7 +58,7 @@ def test_zip_truecrypt_polyglot(tmp_path):
         assert archive.testzip() is None
 
     # ... and the encrypted data region survived byte-for-byte.
-    region = slice(HEADER_SIZE, len(source))
+    region = slice(HEADER_SIZE, len(source) - HEADER_SIZE)
     assert data[region] == source[region]
 
 
@@ -151,9 +151,11 @@ def test_truecrypt_badblocks_from_inner_filesystem(tmp_path, name):
 
 def test_truecrypt_keeps_a_partial_last_block(tmp_path):
     source, out = tmp_path / "odd.tc", tmp_path / "out.bin"
-    source.write_bytes((SAMPLES / "sample.tc").read_bytes() + b"x" * 512)
+    blob = (SAMPLES / "sample.tc").read_bytes()
+    source.write_bytes(blob[:-HEADER_SIZE] + b"x" * 512 + blob[-HEADER_SIZE:])
     run("-m", "truecrypt", "-o", str(out), f"--truecrypt-file={source}", "--truecrypt-blocksize=4096")
-    assert out.read_bytes()[HEADER_SIZE:] == source.read_bytes()[HEADER_SIZE:]
+    region = slice(HEADER_SIZE, len(blob) + 512 - HEADER_SIZE)
+    assert out.read_bytes()[region] == source.read_bytes()[region]
 
 
 def test_truecrypt_wrong_password_is_reported(tmp_path):
@@ -170,7 +172,7 @@ def test_truecrypt_no_hidden_frees_the_header(tmp_path):
     container_with_hidden_volume(source)
     run("-m", "truecrypt", "-o", str(out), f"--truecrypt-file={source}", "--truecrypt-no-hidden")
     blob = out.read_bytes()
-    assert blob[HIDDEN_HEADER:HIDDEN_HEADER + 512] == bytes(512)
+    assert hidden_magic(blob) is None
     assert header_magic(blob) == b"TRUE"
 
 

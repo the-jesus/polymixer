@@ -144,6 +144,11 @@ belongs to nobody and other chunks may land in it; whatever stays free is
 filled with the requested filler. TrueCrypt needs this for the new salt:
 today `-f zero` yields a salt of zero bytes.
 
+Added later for the backup headers of TrueCrypt: chunks with `optional=True`, hints
+with a negative position, and hints with `extend=True`. A negative position is
+always exact: with a chunk at -131072, the file ends 128 KiB behind its start,
+even if nothing else is there.
+
 ## 6. Pipeline, watches and patches
 
 Fixed, overridable methods with a clear contract instead of string hooks:

@@ -20,7 +20,8 @@ The pipeline is:
    round passes where nobody asks for more (bounded by ``MAX_WRAP_ROUNDS``,
    the same "give up and name the culprits" rule as :meth:`Layout.settle`
    uses for watches that never stop changing);
-5. move end-relative chunks (from step 3) behind everything placed in steps
+5. place the optional chunks whose place is still free, then
+   move end-relative chunks (from step 3) behind everything placed in steps
    2-4 (:meth:`Layout.resolve_end_chunks`) -- only now, because step 4 may
    still have added bytes after them;
 6. tell every format where its chunks went (:meth:`Format.placed`);
@@ -78,6 +79,7 @@ class Assembler:
                     + ", ".join(getattr(m, "name", repr(m)) for m in pending)
                 )
 
+        layout.place_optional()
         layout.resolve_end_chunks()
         self._report_positions(layout, modules)
         self._fill_gaps(layout, hints)
@@ -102,9 +104,11 @@ class Assembler:
             for item in layout.run(module, get_items, module):
                 if isinstance(item, FillHint):
                     hints.append(item)
+                    if item.extend:
+                        layout.minimum = max(layout.minimum, item.at + item.size)
                 else:
                     item.module = module
-                    chunks.append(item)
+                    (layout.optional if item.optional else chunks).append(item)
         self._place_all(layout, chunks)
         return hints
 
@@ -158,6 +162,9 @@ class Assembler:
         return self._fillers[name]
 
     def _fill_gaps(self, layout: Layout, hints: List[FillHint]) -> None:
+        size = layout.size
+        hints = [hint if hint.at >= 0 else FillHint(max(hint.at + size, 0), min(hint.size, hint.at + hint.size + size),
+                                                    hint.filler) for hint in hints if hint.at + hint.size + size > 0]
         for begin, end in layout.gaps():
             for start, stop, filler in self._segments(begin, end, hints):
                 layout.place(start, Chunk(filler.fill(start, stop - start), at=start))

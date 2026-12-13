@@ -92,7 +92,7 @@ def test_pdf_truecrypt_header_moves_out_of_the_way(tmp_path):
 
     assert header_offset(data) == 512          # bytes 0..512 belong to TrueCrypt
     assert data[:512] == source[:512]
-    assert data[128 * 1024:len(source)] == source[128 * 1024:]
+    assert data[128 * 1024:len(source) - 128 * 1024] == source[128 * 1024:-128 * 1024]
     ok, report = readers_ok(out)
     assert ok, report
 
@@ -198,7 +198,7 @@ def test_zip_pdf_truecrypt_triple_polyglot(tmp_path):
     ok, report = readers_ok(out)
     assert ok, report
     assert header_magic(data) == b"TRUE"
-    assert data[128 * 1024:len(source)] == source[128 * 1024:]
+    assert data[128 * 1024:len(source) - 128 * 1024] == source[128 * 1024:-128 * 1024]
 
 
 def test_pdf_header_window_zero_pins_offset_zero(tmp_path):

@@ -139,17 +139,20 @@ def test_the_boot_sector_of_fat_is_kept(tmp_path):
         assert check.returncode == 0, check.stdout + check.stderr
 
 
-def test_truecrypt_container_in_the_bad_blocks_of_ext(tmp_path):
-    """The whole container: headers at the start and at 64 KiB, data from 128 KiB on."""
+@pytest.mark.parametrize("only_main", [False, True])
+def test_truecrypt_container_in_the_bad_blocks_of_ext(tmp_path, only_main):
+    """The container: headers at the start and at 64 KiB, data from 128 KiB on. The
+    backup headers have to be at the end of the file, i.e. behind the image."""
     bad = [64, *range(128, 1024)]
     image = make_image(tmp_path, "mkfs.ext2", bad, 4 * MIB, "-q", "-F", "-b", "1024", "-N", "64")
     out = tmp_path / "out.img"
     run("-m", "fs", "truecrypt", "-o", str(out), "-f", "random", f"--fs-file={image}",
-        f"--truecrypt-file={SAMPLES / 'sample.tc'}", "--truecrypt-new-salt", "--truecrypt-password=test")
+        f"--truecrypt-file={SAMPLES / 'sample.tc'}", "--truecrypt-new-salt", "--truecrypt-password=test",
+        *(f"--truecrypt-{option}=main" for option in ("headers", "hidden-headers") if only_main))
     result, container = out.read_bytes(), (SAMPLES / "sample.tc").read_bytes()
-    assert len(result) == 4 * MIB
+    assert len(result) == 4 * MIB + (0 if only_main else 128 * 1024)
     assert header_magic(result) == b"TRUE"
-    assert result[128 * 1024:MIB] == container[128 * 1024:]
+    assert result[128 * 1024:MIB - 128 * 1024] == container[128 * 1024:-128 * 1024]
     check = subprocess.run(["fsck.ext2", "-n", "-f", str(out)], capture_output=True, text=True)
     assert check.returncode == 0, check.stdout + check.stderr
 
