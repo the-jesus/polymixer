@@ -3,11 +3,11 @@
 import struct
 from typing import Iterator, List, NamedTuple, Optional, Tuple
 
-from .common import unpack
+from .common import Extents, Space, free_runs, set_bits, unpack
 
 #: Numbers of files that every NTFS volume has.
-MFT, MFT_COPY, BITMAP, BADCLUS = 0, 1, 6, 8
-ATTRIBUTE_LIST, DATA, END = 0x20, 0x80, 0xFFFFFFFF
+MFT, MFT_COPY, LOG, VOLUME, BITMAP, BADCLUS = 0, 1, 2, 3, 6, 8
+ATTRIBUTE_LIST, VOLUME_INFORMATION, DATA, END = 0x20, 0x70, 0x80, 0xFFFFFFFF
 
 # (first cluster in the file, number of clusters, first cluster on the volume;
 # None: they are not stored)
@@ -156,3 +156,107 @@ def read(data) -> Optional[Tuple[List[int], int]]:
     volume = Volume(data)
     runs = volume.file_data(BADCLUS, "$Bad").runs
     return [n for _, count, lcn in runs if lcn is not None for n in range(lcn, lcn + count)], volume.cluster_size
+
+
+def space(data) -> Optional[Space]:
+    if read(data) is None:
+        return None
+    volume = Volume(data)
+    _check_clean(volume)
+    bitmap = _file(volume, volume.file_data(BITMAP))
+    used = bytearray(bitmap.read(0, (volume.clusters + 7) // 8))
+
+    def mark(runs, blocked) -> None:
+        _add_bad(volume, runs)
+        for begin, end in runs:
+            set_bits(used, begin, end)
+            bitmap.write_bits(used, begin, end)
+
+    return Space(0, volume.cluster_size, volume.clusters, used, mark)
+
+
+def _file(volume: Volume, attribute: Attribute) -> Extents:
+    if attribute.content is not None:
+        raise Exception("unusual NTFS image: a system file is very small")
+    size = volume.cluster_size
+    return Extents(volume.data, [(lcn * size, count * size) for _, count, lcn in attribute.runs if lcn is not None])
+
+
+def _check_clean(volume: Volume) -> None:
+    """Windows would undo a change if its log says that something is unfinished."""
+    flags = next((attribute.content[10] for attribute in volume.attributes(volume.record(VOLUME))
+                  if attribute.kind == VOLUME_INFORMATION and attribute.content), 0)
+    log = _file(volume, volume.file_data(LOG))
+    page = log.read(0, 4096)
+    clean = page[:4] == b"\xff" * 4  # empty
+    if page[:4] == b"RSTR":
+        # There are two of these pages. The one with the higher number is newer.
+        size, = struct.unpack_from("<I", page, 16)
+        states = []
+        for content in (page, log.read(size, 4096) if 512 <= size <= log.size - 4096 else b""):
+            if content[:4] == b"RSTR":
+                at, = struct.unpack_from("<H", content, 24)
+                if at <= 4080:
+                    lsn, _, _, users, state = struct.unpack_from("<QHHHH", content, at)
+                    states.append((lsn, users == 0xFFFF or bool(state & 2)))
+        clean = bool(states) and max(states)[1]
+    if flags & 1 or not clean:
+        raise Exception("the NTFS filesystem was not unmounted cleanly (or Windows is hibernated); repair it first")
+
+
+def _add_bad(volume: Volume, new) -> None:
+    """Put clusters into the list of ``$BadClus``."""
+    record = volume.record(BADCLUS)
+    bad = next((a for a in volume.attributes(record) if (a.kind, a.name) == (DATA, "$Bad")), None)
+    if bad is None:
+        raise Exception("this NTFS image has too many ranges of bad clusters already")
+
+    # The clusters that are *not* bad are the holes between all these runs.
+    total = sum(count for _, count, _ in bad.runs)
+    marked = bytearray((total + 7) // 8)
+    for begin, end in [*new, *((lcn, lcn + count) for _, count, lcn in bad.runs if lcn is not None)]:
+        set_bits(marked, begin, end)
+    runs = _encode_bad(list(free_runs(marked, total)), total)
+
+    # Replace the attribute and move what follows it.
+    old_size, = struct.unpack_from("<I", record, bad.offset + 4)
+    runs_at, = struct.unpack_from("<H", record, bad.offset + 32)
+    used, = struct.unpack_from("<I", record, 24)
+    attribute = bytes(record[bad.offset:bad.offset + runs_at]) + runs
+    attribute += bytes(-len(attribute) % 8)
+    rest = bytes(record[bad.offset + old_size:used])
+    used = bad.offset + len(attribute) + len(rest)
+    if used > len(record) - 8:
+        raise Exception("too many ranges of bad clusters for this NTFS image")
+    record[bad.offset:] = (attribute + rest).ljust(len(record) - bad.offset, b"\0")
+    struct.pack_into("<I", record, bad.offset + 4, len(attribute))
+    struct.pack_into("<I", record, 24, used)
+
+    offset, count = struct.unpack_from("<HH", record, 4)
+    for i in range(1, count):  # see Volume.record()
+        record[offset + 2 * i:offset + 2 * i + 2] = record[i * 512 - 2:i * 512]
+        record[i * 512 - 2:i * 512] = record[offset:offset + 2]
+    # There is a copy of the first records: at least four, and at least one
+    # cluster, so with large clusters this one is among them.
+    start = BADCLUS * volume.record_size
+    for table in (volume.file_data(MFT), volume.file_data(MFT_COPY)):
+        if start < table.size:
+            _file(volume, table).write(start, bytes(record))
+
+
+def _encode_bad(good: List[Tuple[int, int]], total: int) -> bytes:
+    """The runs of ``$Bad``: good clusters are holes, the bad ones are stored."""
+    def signed(value: int) -> bytes:
+        return value.to_bytes((value.bit_length() + 8) // 8, "little", signed=True)
+
+    out, pos, previous = b"", 0, 0
+    for begin, end in [*good, (total, total)]:
+        if pos < begin:
+            size, distance = signed(begin - pos), signed(pos - previous)
+            out += bytes([len(distance) << 4 | len(size)]) + size + distance
+            previous = pos
+        if begin < end:
+            size = signed(end - begin)
+            out += bytes([len(size)]) + size
+        pos = end
+    return out + b"\0"

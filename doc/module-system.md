@@ -51,7 +51,7 @@ polymixer/modules/      bundled modules
   mp3.py
   mp4.py
   mkv.py
-  badblocks/            library module, one file per filesystem
+  badblocks/            library module, one file per filesystem; room.py marks bad blocks
   envelope.py           library module
   riff.py               library module of wav, webp and avi
 pyproject.toml          provides `polymixer` (pip install -e .)

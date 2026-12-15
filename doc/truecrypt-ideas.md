@@ -1,8 +1,8 @@
 # Ideas for the truecrypt module
 
 Status: 2026-12-13. Sections 1 to 3 are implemented, except for what is marked
-there, and "Opening more containers" of section 4 except for the ciphers. The
-rest is open. Other option names are proposals.
+there, and of section 4 "Opening more containers" (except for the ciphers) and
+marking blocks as bad. The rest is open. Other option names are proposals.
 "Tested" means tried with `cryptsetup tcryptDump` 2.8.8 or VeraCrypt 1.26.31 on
 generated containers; nothing was mounted, as that needs root.
 
@@ -176,10 +176,9 @@ bad blocks inside. It should at least say so.
 
 ### Making room without preparing the container
 
-- **Mark blocks as bad inside the container.** `tools/mark_bad.py` does this for
-  plain exFAT and NTFS images. With the password, it could work on a container,
-  encrypting the changed sectors again. ext2/3/4 and FAT would have to be
-  added. The volume stays writable.
+- **Done** (`--truecrypt-make-room`, `--truecrypt-hidden-make-room`). Mark blocks as bad
+  inside the container, for ext2/3/4, FAT, exFAT and NTFS. Only the changed
+  sectors are encrypted again, and the volume stays writable.
 - **Use free blocks without marking them.** Simpler, but the volume must then
   only be mounted read-only. Needs an explicit option.
 
@@ -240,6 +239,6 @@ Needed as soon as a password is used:
 3. **Done.** A sample with a real hidden volume, then `--truecrypt-hidden-password` with
    bad blocks from both filesystems.
 4. **Done.** More key derivations, PIM, keyfiles, passwords from a file.
-5. Marking bad blocks inside a container.
+5. **Done.** Marking bad blocks inside a container.
 6. Moving the data, new master key, creating containers, independent volumes.
    These share most of their code.

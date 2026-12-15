@@ -51,10 +51,14 @@ def subtract(ranges: Iterable[Range], holes: Iterable[Range]) -> List[Range]:
 
 
 class DecryptedVolume:
-    """Read-only view of a volume's contents; slices are decrypted on demand."""
+    """View of a volume's contents; slices are decrypted on demand, and encrypted
+    when they are written.
 
-    def __init__(self, data, clear_header: bytes):
-        self.data = data
+    Nothing is written to ``protected``, a range of bytes of the file.
+    """
+
+    def __init__(self, data, clear_header: bytes, protected: Range = (0, 0)):
+        self.data, self.protected = data, protected
         # Offsets in the decrypted header are 64 less than in the file format
         # description, which counts the salt.
         self.begin, self.size = struct.unpack_from(">QQ", clear_header, 44)
@@ -73,10 +77,30 @@ class DecryptedVolume:
         clear = bytearray()
         for sector in range(first, (stop + SECTOR - 1) // SECTOR):
             position = self.begin + sector * SECTOR
-            tweak = (position // SECTOR).to_bytes(16, "little")
-            decryptor = Cipher(algorithms.AES(self.key), modes.XTS(tweak), backend=default_backend()).decryptor()
+            decryptor = self._cipher(position).decryptor()
             clear += decryptor.update(self.data[position:position + SECTOR]) + decryptor.finalize()
         return bytes(clear[start - first * SECTOR:stop - first * SECTOR])
+
+    def __setitem__(self, part: slice, content) -> None:
+        start, stop, _ = part.indices(self.size)
+        if stop - start != len(content):
+            raise ValueError("the size of a volume cannot change")
+        if start == stop:
+            return
+        # Whole sectors, so read the rest of the first and of the last one.
+        begin, end = start // SECTOR * SECTOR, -(-stop // SECTOR) * SECTOR
+        if subtract([(self.begin + begin, self.begin + end)], [self.protected]) != [
+                (self.begin + begin, self.begin + end)]:
+            raise Exception("the filesystem of the container needs a place that belongs to the hidden volume")
+        clear = self[begin:start] + bytes(content) + self[stop:end]
+        for offset in range(0, len(clear), SECTOR):
+            position = self.begin + begin + offset
+            encryptor = self._cipher(position).encryptor()
+            self.data[position:position + SECTOR] = encryptor.update(clear[offset:offset + SECTOR]) + encryptor.finalize()
+
+    def _cipher(self, position: int) -> Cipher:
+        tweak = (position // SECTOR).to_bytes(16, "little")
+        return Cipher(algorithms.AES(self.key), modes.XTS(tweak), backend=default_backend())
 
 
 class Volume:
@@ -122,7 +146,7 @@ class TrueCrypt(Format):
     Whether there is a hidden volume cannot be told without its password
     (without a hidden volume, its headers are random), so they are kept by default.
 
-    Two independent features:
+    Three independent features:
 
     * placing the encrypted data region while skipping bad filesystem blocks
       (so foreign content can live in those blocks). With the password they
@@ -130,6 +154,8 @@ class TrueCrypt(Format):
       exFAT, NTFS), otherwise from ``--truecrypt-badblocks-file``. With
       ``--truecrypt-hidden-password`` those of the hidden filesystem are used
       as well, and everything else in the hidden volume is protected;
+    * ``--truecrypt-make-room``: mark free space of the filesystem as bad, in
+      the output only. This changes a few sectors, which are encrypted again;
     * ``--truecrypt-new-salt``: re-encrypt the volume header with whatever salt
       ends up in the first 64 bytes of the output, keeping the same password.
       The KDF (TrueCrypt vs VeraCrypt) is auto-detected and reused, so a real
@@ -165,6 +191,7 @@ class TrueCrypt(Format):
         self.deps.badblocks.add_options(opts, what="the filesystem inside the container",
                                         note=" Default: with --truecrypt-password, read them from that "
                                              "filesystem (ext2/3/4, FAT, exFAT, NTFS).")
+        self.deps.badblocks.add_room_option(opts, "the filesystem inside the hidden volume", "hidden-")
 
     @staticmethod
     def _add_password_options(opts: Options, prefix: str, text: str) -> None:
@@ -204,6 +231,11 @@ class TrueCrypt(Format):
 
         self._read_password(self.outer, "")
         self._read_password(self.hidden, "hidden_")
+        for volume, prefix in (self.outer, ""), (self.hidden, "hidden-"):
+            if getattr(self.opts, prefix.replace("-", "_") + "make_room") and volume.password is None:
+                raise Exception(f"--truecrypt-{prefix}make-room needs --truecrypt-{prefix}password")
+        if self.opts.make_room and self.opts.badblocks_file:
+            raise Exception("--truecrypt-make-room finds the bad blocks itself, so it excludes --truecrypt-badblocks-file")
         self.reencrypt_key = self.opts.new_salt
         if self.reencrypt_key and self.outer.password is None:
             raise Exception("A password is required to re-encrypt the header with a new salt")
@@ -220,6 +252,7 @@ class TrueCrypt(Format):
         for volume in (self.outer, self.hidden):
             if volume.password is not None:
                 self._open(volume)
+        self._make_room()
 
         outer_range = self.outer.range or (HEADER_SIZE, self.source_end - HEADER_SIZE)
         regions = merge([outer_range, *([self.hidden.range] if self.hidden.range else [])])
@@ -300,6 +333,16 @@ class TrueCrypt(Format):
     def _opens(self, volume: Volume, at: int) -> bool:
         """Whether there is another header of this volume at ``at``."""
         return self._decrypt_at(at, volume.password, [volume.prf])[0] == volume.clear
+
+    def _make_room(self) -> None:
+        """Mark free space as bad. This changes ``self.data``, but not the source file."""
+        hidden = self.hidden.range or (0, 0)
+        if self.opts.make_room:
+            view = DecryptedVolume(self.data, self.outer.clear, hidden)
+            self.deps.badblocks.make_room(view, self.opts.make_room,
+                                          [(hidden[0] - view.begin, hidden[1] - view.begin)] if any(hidden) else [])
+        if self.opts.hidden_make_room:
+            self.deps.badblocks.make_room(DecryptedVolume(self.data, self.hidden.clear), self.opts.hidden_make_room)
 
     def _free_ranges(self, outer_range: Range) -> List[Range]:
         """The bad blocks of both filesystems, as bytes of the file.

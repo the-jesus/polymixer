@@ -10,14 +10,18 @@ blocks are still good?
 The list comes from a file, or from the filesystem itself: ext2/3/4, FAT12/16/32,
 exFAT and NTFS record their bad blocks in the image (:meth:`Badblocks.from_image`).
 There is one file for each of them in this package; its ``read(data)`` returns
-``(bad_blocks, blocksize)``, or None if the image contains something else.
+``(bad_blocks, blocksize)``, or None if the image contains something else, and
+``space(data)`` the same for marking more of them (:meth:`Badblocks.make_room`).
 """
 
-from typing import Iterable, List, Tuple
+import sys
+from typing import Iterable, List, Sequence, Tuple
 
 from polymixer.module import Library, Options
 
-from . import exfat, ext, fat, ntfs
+from . import exfat, ext, fat, ntfs, room
+from .common import Space
+from .room import Range
 
 # A run of good blocks: (first_block_index, number_of_blocks).
 Region = Tuple[int, int]
@@ -38,6 +42,13 @@ class Badblocks(Library):
         opts.add("blocksize", type=int, default=blocksize, metavar="BYTES",
                  help=f"Block size of {what} in bytes, for the list in the file "
                       f"(default: {blocksize}).")
+        self.add_room_option(opts, what)
+
+    @staticmethod
+    def add_room_option(opts: Options, what: str, prefix: str = "") -> None:
+        opts.add(prefix + "make-room", type=room.parse_size, metavar="SIZE",
+                 help=f"Mark this much free space of {what} as bad, so that other formats fit there (e.g. 200M). "
+                      "Changes only the output. ext2/3/4, FAT, exFAT, NTFS.")
 
     @staticmethod
     def from_image(data) -> Tuple[List[int], int]:
@@ -52,6 +63,31 @@ class Badblocks(Library):
             if found is not None:
                 return found
         return [], 1024
+
+    @staticmethod
+    def _space(data) -> Space:
+        for filesystem in (ext, fat, exfat, ntfs):
+            found = filesystem.space(data)
+            if found is not None:
+                return found
+        raise Exception("there is no filesystem that is known here (ext2/3/4, FAT, exFAT, NTFS)")
+
+    def make_room(self, data, size: int, avoid: Sequence[Range] = ()) -> List[Range]:
+        """Mark ``size`` bytes of free space as bad, and return where they are.
+
+        ``data`` is changed. It needs a length, and slices that can be read and
+        written. Nothing is marked in the ranges of ``avoid`` (in bytes).
+        """
+        ranges = room.make_room(self._space(data), size, avoid)
+        if len(ranges) > 1:
+            largest = max(end - begin for begin, end in ranges)
+            print(f"Note: the free space is in pieces, so there are {len(ranges)} ranges of bad blocks. The largest "
+                  f"has {largest // 1024} KiB; what is larger goes to the end of the output.", file=sys.stderr)
+        return ranges
+
+    def mark(self, data, ranges: Iterable[Range]) -> List[Range]:
+        """Mark the clusters within ``ranges`` (in bytes) as bad; they have to be free."""
+        return room.mark(self._space(data), ranges)
 
     @staticmethod
     def unused_start(data) -> int:

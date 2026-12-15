@@ -1,11 +1,12 @@
 """exFAT."""
 
 from math import gcd
-from typing import List, NamedTuple, Optional, Tuple
+from typing import Iterator, List, NamedTuple, Optional, Tuple
 
-from .common import unpack
+from .common import Extents, Space, set_bits, unpack
 
 BAD = 0xFFFFFFF7
+BITMAP = 0x81  # kind of an entry in the root directory
 
 
 class Volume(NamedTuple):
@@ -55,3 +56,44 @@ def read(data) -> Optional[Tuple[List[int], int]]:
     unit = gcd(volume.heap, volume.cluster_size)
     first, count = volume.heap // unit, volume.cluster_size // unit
     return [first + n * count + i for n in bad for i in range(count)], unit
+
+
+def space(data) -> Optional[Space]:
+    volume = open_volume(data)
+    if volume is None:
+        return None
+    if unpack("<H", data, 106)[0] & 2:
+        raise Exception("the exFAT filesystem was not unmounted cleanly; repair it first")
+    if len(volume.fats) != 1:
+        raise Exception("exFAT with two allocation tables is not supported")
+    root = _file(data, volume, volume.root)
+    content = root.read(0, root.size)
+    entry = next((at for at in range(0, len(content), 32) if content[at] == BITMAP), None)
+    if entry is None:
+        raise Exception("damaged exFAT image: it has no bitmap")
+    bitmap = _file(data, volume, unpack("<I", content, entry + 20)[0])
+    used = bytearray(bitmap.read(0, (volume.clusters + 7) // 8))
+
+    def mark(runs, blocked) -> None:
+        for begin, end in runs:
+            at = volume.fats[0] + 4 * (begin + 2)
+            data[at:at + 4 * (end - begin)] = BAD.to_bytes(4, "little") * (end - begin)
+            set_bits(used, begin, end)
+            bitmap.write_bits(used, begin, end)
+        if data[112:113] != b"\xff":  # the percentage in use is known
+            count = sum(bin(byte).count("1") for byte in used)
+            data[112:113] = bytes([min(count * 100 // volume.clusters, 100)])
+
+    return Space(volume.heap, volume.cluster_size, volume.clusters, used, mark)
+
+
+def _file(data, volume: Volume, cluster: int) -> Extents:
+    """The file that begins in this cluster."""
+    def chain(cluster: int) -> Iterator[int]:
+        for _ in range(volume.clusters):
+            if not 2 <= cluster < volume.clusters + 2:
+                return
+            yield cluster
+            cluster, = unpack("<I", data, volume.fats[0] + 4 * cluster)
+
+    return Extents(data, [(volume.heap + (n - 2) * volume.cluster_size, volume.cluster_size) for n in chain(cluster)])

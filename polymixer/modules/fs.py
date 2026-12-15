@@ -31,11 +31,14 @@ class FS(Format):
 
     def chunks(self) -> List[Chunk]:
         badblocks_lib = self.deps.badblocks
-        data = map_file(self.opts.file)
+        data = map_file(self.opts.file)  # a private copy as soon as it is changed
         filesize = len(data)
+        room = badblocks_lib.make_room(data, self.opts.make_room) if self.opts.make_room else []
 
         if self.opts.badblocks_file:
             blocksize = self.opts.blocksize
+            if room:
+                raise Exception("--fs-make-room finds the bad blocks itself, so it excludes --fs-badblocks-file")
             badblocks = badblocks_lib.read(self.opts.badblocks_file)
         else:
             badblocks, blocksize = badblocks_lib.from_image(data)

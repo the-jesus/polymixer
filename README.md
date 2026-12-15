@@ -310,6 +310,14 @@ an input.
   stays in the history of the shell. `--truecrypt-password-file=FILE` reads it from
   a file, and with `-` Polymixer asks for it.
 - The hidden volume has the same options, e.g. `--truecrypt-hidden-keyfiles`.
+- `--truecrypt-make-room=200M` marks that much free space of the filesystem inside
+  as bad, so the container needs no preparation. It changes only the output, where
+  the volume has that much less free space from then on. `--truecrypt-hidden-make-room`
+  does the same in the hidden volume. See also the filesystem notes.
+- **This can overwrite a hidden volume**, which looks like free space to the
+  outer filesystem. With `--truecrypt-hidden-password` its place is left alone;
+  without it, Polymixer cannot know that there is one.
+- Whoever has both the source and the output can see which sectors have changed.
 - Foreign data can give a hidden volume away: whoever knows the outer password
   sees, for example, parts of a ZIP where only random bytes should be. Marking
   the same blocks as bad in the outer filesystem, too, explains them. It also
@@ -324,9 +332,15 @@ an input.
 - `fs` reads the bad blocks of ext2/3/4, FAT12/16/32, exFAT and NTFS images from
   the image itself and leaves them free for other formats. Create such an image
   with `mkfs.ext2 -l LIST` or `mkfs.vfat -l LIST`.
-- exFAT and NTFS have no such option. There, `tools/mark_bad.py IMAGE BEGIN END`
-  marks free space as bad, e.g. `tools/mark_bad.py ntfs.img 20M 50M`. It changes
-  the image, so work on a copy.
+- Or let Polymixer do it: `--fs-make-room=200M` marks free space as bad in the output,
+  in all these filesystems. It prefers one piece, and does not move any files; if there are
+  several pieces, every file of another format has to fit into one of them.
+- `tools/mark_bad.py IMAGE BEGIN END` does this in a given place, e.g.
+  `tools/mark_bad.py ntfs.img 20M 50M`. It changes the image, so work on a copy.
+- The filesystem must have been unmounted cleanly. ext4 with `bigalloc` or `meta_bg`
+  is not supported.
+- Windows can undo this: `chkdsk /b` checks the bad clusters of NTFS again, and
+  frees those that work. After that, files can overwrite the other formats.
 - The image stays writable: filesystems never store anything in bad blocks, so
   the other formats survive even if the volume is filled completely.
 - `--fs-badblocks-file` replaces that list, e.g. for other filesystems.
@@ -491,7 +505,7 @@ programs for each format, read-only and without root:
 | `check-iso.sh FILE` | xorriso and bsdtar (extract everything), list of boot entries |
 | `check-fs.sh FILE` | ext2/3/4: `fsck.ext2 -n`, `debugfs` (lists the root directory); FAT: `fsck.vfat -n`; exFAT: `fsck.exfat -n`; NTFS: `ntfsfix -n` |
 
-`tools/mark_bad.py` prepares exFAT and NTFS images (see "Filesystem notes").
+`tools/mark_bad.py` prepares images of filesystems (see "Filesystem notes").
 `tools/make_sample_*.py` regenerate the files in `samples/`.
 
 To look at a ZIP's structure byte by byte, use `zipdetails` (comes with Perl).
