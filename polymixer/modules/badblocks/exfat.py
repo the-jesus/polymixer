@@ -40,7 +40,7 @@ def unused(data, boot_code: str = "auto") -> Optional[Unused]:
     volume = open_volume(data)
     if volume is None:
         return None
-    sector = 1 << data[108]
+    sector = 1 << data[108:109][0]
     fat_end = volume.fats[-1] + (unpack("<I", data, 84)[0] * sector)
     return Unused(zero_sectors(data, 24, min(volume.fats) // sector, sector)
                   + zero_sectors(data, fat_end // sector, volume.heap // sector, sector), [])

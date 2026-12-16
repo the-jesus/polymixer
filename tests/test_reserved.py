@@ -109,19 +109,34 @@ def test_unused_boot_code_stays(tmp_path):
     assert BOOT_MESSAGE in out.read_bytes()[90:510]
 
 
-def test_reserved_sectors_in_a_container(tmp_path):
-    """A container with FAT inside: its reserved sectors are free for a ZIP."""
+def make_container(tmp_path, plain: bytes):
     import sys
     sys.path.insert(0, str(SAMPLES.parent / "tools"))
     try:
         from make_sample_containers import AREA, header, encrypt, stream
     finally:
         sys.path.pop(0)
-    plain = image(tmp_path, 4 * MIB, "mkfs.vfat", "-F", "12", "-R", "1024").read_bytes()
     master = stream("reserved test", 64)
     head = header(b"TRUE", 0x0700, "ripemd160", 2000, stream("salt", 64), master, size=len(plain))
     source = tmp_path / "in.tc"
     source.write_bytes(head.ljust(AREA, b"\0") + encrypt(master, AREA, plain) + head.ljust(AREA, b"\0"))
+    return source, AREA
+
+
+def inside(tmp_path, data: bytes):
+    """The decrypted filesystem of a container."""
+    clear, _ = TrueCrypt()._decrypt_header(data[64:512], b"test", data[:64])
+    view = DecryptedVolume(data, clear)
+    path = tmp_path / "inside.img"
+    path.write_bytes(view[0:len(view)])
+    return path
+
+
+@pytest.mark.parametrize("make, check", [
+    (("mkfs.vfat", "-F", "12", "-R", "1024"), "fsck.vfat"), (("mkfs.exfat", "-b", "1M"), "fsck.exfat")])
+def test_reserved_sectors_in_a_container(tmp_path, make, check):
+    """The reserved sectors of the filesystem in a container are free for a ZIP."""
+    source, area = make_container(tmp_path, image(tmp_path, 4 * MIB, *make).read_bytes())
     out = tmp_path / "out.tc"
     run("-m", "truecrypt", "zip", "-o", str(out), "-f", "random", f"--truecrypt-file={source}",
         "--truecrypt-password=test", f"--zip-file={SAMPLES / 'sample.zip'}")
@@ -129,8 +144,5 @@ def test_reserved_sectors_in_a_container(tmp_path):
     with zipfile.ZipFile(out) as archive:
         assert archive.testzip() is None
         # Some are in the free part of the area of the headers, the others in the reserved sectors.
-        assert any(AREA < entry.header_offset < AREA + 512 * KIB for entry in archive.infolist())
-    clear, _ = TrueCrypt()._decrypt_header(data[64:512], b"test", data[:64])
-    view = DecryptedVolume(data, clear)
-    (tmp_path / "inside.img").write_bytes(view[0:len(view)])
-    clean(tmp_path / "inside.img", "fsck.vfat", "-n")
+        assert any(area < entry.header_offset < area + 512 * KIB for entry in archive.infolist())
+    clean(inside(tmp_path, data), check, "-n")
