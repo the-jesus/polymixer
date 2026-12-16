@@ -7,7 +7,7 @@ the samples, known problems and the work that is still open. The design itself i
 
 ```bash
 pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 838 tests
+python -m pytest              # 922 tests
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),
@@ -119,7 +119,7 @@ The encrypted containers use the password **`test`**.
 | `sample.tar` | pax format; directory, links, a long name, an empty file |
 | `sample.deb` | package for all architectures with one text file |
 | `sample.elf` | static program for Linux on x86-64; prints "polymixer runs" |
-| `sample.tar.zst`, `sample.tar.lz4` | `sample.tar`, compressed |
+| `sample.tar.gz`, `sample.tar.zst`, `sample.tar.lz4` | `sample.tar`, compressed |
 | `sample.7z` | 23 files, one of them empty; LZMA2, packed list of files |
 | `sample.tif` | two pages in uncompressed strips, the second with Exif data |
 | `sample.sh` | input for the shell module; prints a greeting |

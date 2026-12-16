@@ -26,6 +26,10 @@ examples, ``mp4.py`` a larger one)::
 and puts the format's own blocks into the gaps between, see ``mkv.py``. If each
 of them needs something of its own, e.g. a number, patch ``head`` of every
 envelope in ``envelope.all``, see ``pdf``.
+
+Formats whose blocks are too small for that (JPEG, gzip: 64 KiB) need many of
+them, with the borders where nobody else is. They use ``free_ranges`` and ``hop``
+in ``claim()``, before the chunks that may be anywhere are placed.
 """
 
 from bisect import bisect_right
@@ -34,6 +38,8 @@ from typing import Callable, List, Optional, Sequence, Tuple
 from polymixer.chunk import Chunk
 from polymixer.layout import Layout
 from polymixer.module import Format, Library
+
+Range = Tuple[int, int]
 
 
 class OpenEnvelope:
@@ -197,3 +203,33 @@ class Envelope(Library):
         size is rounded up to a multiple of ``multiple``.
         """
         return OpenEnvelope(owner, at, head_size, head, tail_size, tail, max_content, multiple)
+
+    @staticmethod
+    def free_ranges(owner: Format, layout: Layout, pos: int) -> List[Range]:
+        """The ranges from ``pos`` on that are free of other modules' chunks;
+        the last one has no end."""
+        ranges = []
+        for chunk in layout.chunks():
+            if chunk.module is not owner and chunk.start >= 0:
+                if chunk.start > pos or not ranges:
+                    ranges.append((pos, chunk.start))
+                pos = chunk.end
+        return [*ranges, (pos, float("inf"))]
+
+    @staticmethod
+    def hop(pos: int, ranges: List[Range], reach: int, room: int) -> Optional[List[int]]:
+        """Where borders have to be to get from the one at ``pos``, in the first
+        of the free ranges, to the begin of the last one.
+
+        A border occupies ``room`` bytes, and the next one is at most ``reach``
+        bytes behind it. Returns ``pos`` and the borders between, or None if
+        too much is in the way.
+        """
+        target, borders = ranges[-1][0], [pos]
+        while target - pos > reach:
+            options = [min(pos + reach, end - room, target - room) for _, end in ranges]
+            pos = max((at for at, (begin, _) in zip(options, ranges) if at >= max(begin, pos + room)), default=None)
+            if pos is None:
+                return None
+            borders.append(pos)
+        return borders

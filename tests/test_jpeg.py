@@ -12,6 +12,7 @@ from conftest import ROOT, SAMPLES
 from polymixer.assembler import Assembler
 from polymixer.chunk import Chunk
 from polymixer.fillers import get_filler
+from polymixer.modules.envelope import Envelope
 from polymixer.modules.jpeg import JPEG
 from test_audio import Block
 from test_integration import header_magic, run
@@ -41,7 +42,7 @@ def jpeg(*scans: int, more: bytes = b"") -> bytes:
 def mix(source: bytes, tmp_path, *chunks) -> bytes:
     (tmp_path / "in").write_bytes(source)
     module = JPEG()
-    module.name, module.opts.file = "jpeg", str(tmp_path / "in")
+    module.name, module.opts.file, module.deps.envelope = "jpeg", str(tmp_path / "in"), Envelope()
     return Assembler(get_filler("random")).assemble([module, Block(*chunks)])
 
 

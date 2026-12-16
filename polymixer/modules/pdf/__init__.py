@@ -11,6 +11,8 @@ BINARY_MARKER = b"%\xe2\xe3\xcf\xd3\n"
 # make it print syntax warnings, so every object ends with this harmless
 # number token instead; whatever follows is never looked at.
 LOOKAHEAD_PAD = b"0\n"
+# Another format may need a few bytes behind the end (gzip).
+MAX_BEHIND = 512
 # Around foreign bytes in stealth mode.
 STREAM_BEGIN = b">>stream\n"
 STREAM_END = b"\nendstream\nendobj\n"
@@ -145,7 +147,8 @@ class PDF(Format):
 
         # The sizes are known before placement; finalize fills in the values.
         tail = self._tail([(0, 0, 0)] * self.size, 0)
-        self.tail_chunk = Chunk(tail, at=-len(tail))
+        # Programs look for the end within the last KiB.
+        self.tail_chunk = Chunk(tail, window=(-len(tail) - MAX_BEHIND, -len(tail)))
 
         return [self.header_chunk, *self.object_chunks, self.tail_chunk]
 

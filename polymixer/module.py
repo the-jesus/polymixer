@@ -138,6 +138,7 @@ class Format(Module):
         a position, but not those that may be anywhere. So a format that is
         picky about what is in front of its own data (JPEG can skip at most
         64 KiB at once) can choose first, and the others take what is left.
+        ``layout.waiting`` are these others.
         Returns chunks with ``at=``. A chunk from :meth:`chunks` that only kept
         a place free can be given back with :meth:`Layout.release`.
         """

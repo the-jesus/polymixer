@@ -259,6 +259,18 @@ doubles as the ZIP archive comment.
   Libraries for macOS, BSD and Windows are not supported.
 - The checksum of the package changes, so it does not fit into the index of an existing repository any more.
 
+## gzip notes
+- The other formats are in extra fields of the header, which have at most 64 KiB, so
+  no *part* of them may be larger: an object of a PDF, a compressed file in a ZIP or ISO,
+  the directory of a ZIP (about 800 files). The sum does not matter.
+- For TrueCrypt and larger parts there is `--gzip-trailing`. It puts them behind the compressed
+  data. `gzip` and `pigz` then decompress everything, but `gzip` warns about "trailing garbage". `tar xzf`
+  and Python's `gzip` report an error.
+- BusyBox reads only fields of up to 16 KiB. Polymixer keeps to that if all parts are small
+  enough; otherwise BusyBox decompresses the content, but reports an error at the end.
+- If possible, the content is in the first member of the file, for programs that only
+  read one. `curl --compressed` does not accept files with several members at all.
+
 ## TIFF notes
 - TIFF and BigTIFF with any compression, with several pages, tiles, reduced
   images, Exif and GPS data. Only the first 8 or 16 bytes have to be at the
@@ -408,13 +420,13 @@ There are two kinds of modules:
   (databases; the other formats are in free pages), `tar` (in members that the
   last file overwrites), `ar` (Debian packages and
   static libraries; in additional members), `elf` (programs; their segments may be anywhere), `zstd` (also LZ4;
-  in skippable frames), `sevenzip` (7z archives), `tiff`, `jpeg` (in application segments of at most 64 KiB), `png` (wraps
+  in skippable frames), `gzip` (in extra fields of the header), `sevenzip` (7z archives), `tiff`, `jpeg` (in application segments of at most 64 KiB), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
   the whole 512-byte header there; `shell`, whose shebang must be the first
-  bytes of the file) cannot share it with the start of a PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV or ar file; `--truecrypt-new-salt`
+  bytes of the file) cannot share it with the start of a PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, ar or gzip file; `--truecrypt-new-salt`
   only reserves bytes 0-63 as a hint, not a real chunk, so their start
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
@@ -465,7 +477,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, ar, zstd): a
+*sequential* (PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, ar, gzip, zstd): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
@@ -478,7 +490,7 @@ remaining data -- at exact positions (`at=`) instead of guessing with
 
 `claim(layout)` is for a format that needs the first choice: it runs before
 the chunks that may be anywhere are placed, and returns chunks with `at=`.
-JPEG uses it, because it can skip only 64 KiB at once.
+JPEG and gzip use it, because they can skip only 64 KiB at once.
 
 `wrap()` is not pinned to running exactly twice: a module calls
 `layout.run_again()` from inside it to ask for another round, once its own
@@ -543,6 +555,7 @@ programs for each format, read-only and without root:
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-jpeg.sh FILE` | every segment, djpeg, ImageMagick, FFmpeg |
 | `check-deb.sh FILE` | `dpkg` and `apt` in a container of Docker: install the package |
+| `check-gzip.sh FILE` | every member, `gzip`, `pigz`, `busybox`, `bsdcat`, `zstd` |
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
 | `check-tiff.sh FILE` | `tiffinfo`: list the pages, decode all of them |
 | `check-zstd.sh FILE` | `zstd` or `lz4`: decompress, list the frames |

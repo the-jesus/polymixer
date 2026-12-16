@@ -77,6 +77,8 @@ class Layout:
         self._free_end = [float("inf")]
         #: Chunks that are placed last, if their place is still free.
         self.optional: List[Chunk] = []
+        #: Chunks that may be anywhere; only during ``claim()``.
+        self.waiting: List[Chunk] = []
         #: The file is at least this long.
         self.minimum = 0
         self._multiple = 1

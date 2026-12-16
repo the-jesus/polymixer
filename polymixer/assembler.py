@@ -142,8 +142,9 @@ class Assembler:
         while ready:
             chunk = flexible[heappop(ready)]
             if claiming and self._window(chunk) == float("inf"):
+                layout.waiting = [chunk for chunk in flexible if chunk.start is None]
                 self._claim(layout, claiming)
-                claiming = []
+                claiming, layout.waiting = [], []
             if self._end_relative(chunk):
                 # Window counted from the end of the file: place it as late as
                 # possible, next to the other end-anchored chunks.
