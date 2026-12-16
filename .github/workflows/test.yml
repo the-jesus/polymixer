@@ -28,4 +28,4 @@ jobs:
             xorriso libarchive-tools exfatprogs ntfs-3g zstd lz4 7zip libtiff-tools
       - run: pip install -e '.[test]'
       # -rs lists skipped tests: here, every program should be there.
-      - run: python -m pytest -rs
+      - run: python -m pytest -rs -n auto

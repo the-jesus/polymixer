@@ -6,8 +6,8 @@ the samples, known problems and the work that is still open. The design itself i
 ## Setting up a new machine
 
 ```bash
-pip install -e '.[test]'      # intervaltree, cryptography, pytest; the `polymixer` command
-python -m pytest              # 922 tests
+pip install -e '.[test]'      # intervaltree, cryptography, pytest, pytest-xdist; the `polymixer` command
+python -m pytest -n auto      # 922 tests in parallel
 ```
 
 The PDF tests additionally need the readers `qpdf`, `pdftotext` (poppler),

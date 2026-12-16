@@ -538,7 +538,7 @@ design and `doc/status.md` for samples, known issues and open work.
 
 ## Tests and tools
 ```bash
-python -m pytest
+python -m pytest -n auto     # in parallel; without -n one after another
 ```
 The PDF tests also need `qpdf`, `pdftotext` (Poppler), `mutool` (MuPDF) and
 `gs` (Ghostscript); without them they are skipped.
