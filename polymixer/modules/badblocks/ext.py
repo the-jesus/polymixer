@@ -3,7 +3,7 @@
 import struct
 from typing import Iterable, List, NamedTuple, Optional, Tuple
 
-from .common import Space, free_runs, set_bits, unpack
+from .common import Space, Unused, free_runs, set_bits, unpack
 
 EXT_SUPERBLOCK = 1024
 EXT_MAGIC = 0xEF53
@@ -78,6 +78,22 @@ def _bad_inode(data, blocksize: int, first_data_block: int) -> BadInode:
     for depth in (1, 2, 3):
         walk(pointers[11 + depth:12 + depth], depth)
     return BadInode(inode, blocks, indirect)
+
+
+def unused(data, boot_code: str = "auto") -> Optional[Unused]:
+    """The first 1024 bytes are for a boot loader; if there is none, they are
+    free. So is the rest of the first block behind the superblock, if blocks are
+    larger than 2 KiB."""
+    found = _open(data)
+    if found is None:
+        return None
+    blocksize, first = found
+    loader = any(bytes(data[:EXT_SUPERBLOCK]))
+    keep = [] if boot_code == "keep" or boot_code == "auto" and loader else [(0, EXT_SUPERBLOCK)]
+    free = list(keep)
+    if first == 0 and blocksize > 2048 and not any(bytes(data[2048:blocksize])):
+        free.append((2048, blocksize))
+    return Unused(free, keep)
 
 
 def read(data) -> Optional[Tuple[List[int], int]]:

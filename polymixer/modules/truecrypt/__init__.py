@@ -256,9 +256,15 @@ class TrueCrypt(Format):
 
         outer_range = self.outer.range or (HEADER_SIZE, self.source_end - HEADER_SIZE)
         regions = merge([outer_range, *([self.hidden.range] if self.hidden.range else [])])
+        #: Bytes the filesystems do not use; they stay as they are where nobody else needs them.
+        self.unused: List[Range] = []
         chunks: List[Union[Chunk, FillHint]] = [
             Chunk(data[begin:end], at=begin) for begin, end in subtract(regions, self._free_ranges(outer_range))
         ]
+        if self.hidden.range:
+            self.unused = subtract(self.unused, [self.hidden.range]) + [
+                (begin, end) for begin, end in self.unused if self.hidden.range[0] <= begin < self.hidden.range[1]]
+        chunks += [Chunk(data[begin:end], at=begin, optional=True) for begin, end in merge(self.unused)]
 
         # What nobody uses is random, as in any container. This includes the salt.
         data_end = regions[-1][1]
@@ -363,8 +369,12 @@ class TrueCrypt(Format):
         return merge([*subtract(outer, [self.hidden.range]), *self._bad_blocks(self.hidden)])
 
     def _bad_blocks(self, volume: Volume) -> List[Range]:
-        blocks, blocksize = self.deps.badblocks.from_image(DecryptedVolume(self.data, volume.clear))
-        return self._bytes_of(blocks, blocksize, volume.range)
+        """And what the filesystem does not use otherwise, e.g. reserved sectors."""
+        view = DecryptedVolume(self.data, volume.clear)
+        blocks, blocksize = self.deps.badblocks.from_image(view)
+        unused = [(view.begin + begin, view.begin + end) for begin, end in self.deps.badblocks.unused(view, self.opts.boot_code).free]
+        self.unused += unused
+        return merge([*self._bytes_of(blocks, blocksize, volume.range), *unused])
 
     @staticmethod
     def _bytes_of(blocks: Iterable[int], blocksize: int, volume: Range) -> List[Range]:

@@ -17,6 +17,27 @@ def store(layout: str, data, position: int, *values) -> None:
     data[position:position + struct.calcsize(layout)] = struct.pack(layout, *values)
 
 
+class Unused(NamedTuple):
+    """Bytes of an image that the filesystem does not use, although they are not bad."""
+    free: List[Tuple[int, int]]  # (begin, end) in bytes
+    #: The part of ``free`` whose content is worth keeping where no other format
+    #: needs the place, e.g. boot code that only shows a message.
+    keep: List[Tuple[int, int]]
+
+
+def zero_sectors(data, first: int, end: int, size: int) -> List[Tuple[int, int]]:
+    """The sectors from ``first`` to ``end`` that contain only zeros, as ranges of bytes."""
+    found: List[Tuple[int, int]] = []
+    for sector in range(first, end):
+        begin = sector * size
+        if not any(bytes(data[begin:begin + size])):
+            if found and found[-1][1] == begin:
+                found[-1] = found[-1][0], begin + size
+            else:
+                found.append((begin, begin + size))
+    return found
+
+
 class Space(NamedTuple):
     """Which clusters of a filesystem are free, and how to mark them as bad."""
     begin: int  # position of the first cluster in bytes

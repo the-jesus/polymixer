@@ -3,7 +3,7 @@
 from math import gcd
 from typing import Iterator, List, NamedTuple, Optional, Tuple
 
-from .common import Extents, Space, set_bits, unpack
+from .common import Extents, Space, Unused, set_bits, unpack, zero_sectors
 
 BAD = 0xFFFFFFF7
 BITMAP = 0x81  # kind of an entry in the root directory
@@ -31,6 +31,19 @@ def open_volume(data) -> Optional[Volume]:
     if fats == 2 and flags & 1:
         offsets.reverse()
     return Volume(offsets, heap << sector_shift, clusters, 1 << sector_shift + cluster_shift, root)
+
+
+def unused(data, boot_code: str = "auto") -> Optional[Unused]:
+    """The sectors of zeros between the boot sectors (and their copy) and the
+    allocation table, and between that and the first cluster. ``mkfs.exfat -b``
+    makes the first gap larger. The boot code is part of a checksum, so it stays."""
+    volume = open_volume(data)
+    if volume is None:
+        return None
+    sector = 1 << data[108]
+    fat_end = volume.fats[-1] + (unpack("<I", data, 84)[0] * sector)
+    return Unused(zero_sectors(data, 24, min(volume.fats) // sector, sector)
+                  + zero_sectors(data, fat_end // sector, volume.heap // sector, sector), [])
 
 
 def read(data) -> Optional[Tuple[List[int], int]]:

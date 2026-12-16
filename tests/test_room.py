@@ -145,7 +145,8 @@ def test_fs_module(tmp_path):
     (begin, end), = bad_ranges(result[:size])
     with zipfile.ZipFile(out) as archive:
         assert archive.testzip() is None
-        assert all(begin <= entry.header_offset < end for entry in archive.infolist())
+        # Or in the reserved sectors, see test_reserved.py
+        assert all(begin <= entry.header_offset < end or entry.header_offset < 32 * 512 for entry in archive.infolist())
     out.write_bytes(result[:size])
     assert_clean(out, "FAT32")
 

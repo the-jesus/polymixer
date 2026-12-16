@@ -180,7 +180,10 @@ def test_bad_blocks_of_both_filesystems(tmp_path, options, free, warning):
     result = run("-m", "truecrypt", "zip", "-o", str(out), "-f", "random", f"--truecrypt-file={HIDDEN}", archive_arg,
                  "--truecrypt-headers=main", *options)
     data = out.read_bytes()
-    assert changed(data, HIDDEN.read_bytes()) == {at for places in free for at in range(places.start, places.stop, KIB)}
+    # The first KiB of each filesystem is free, too, as there is no boot loader.
+    boot = {AREA, AREA + 320 * KIB}
+    assert changed(data, HIDDEN.read_bytes()) - boot == {
+        at for places in free for at in range(places.start, places.stop, KIB)}
     assert ("If there is a hidden volume" in result.stderr) == warning
     with zipfile.ZipFile(out) as archive:
         assert archive.testzip() is None

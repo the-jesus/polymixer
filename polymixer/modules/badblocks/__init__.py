@@ -20,8 +20,11 @@ from typing import Iterable, List, Sequence, Tuple
 from polymixer.module import Library, Options
 
 from . import exfat, ext, fat, ntfs, room
-from .common import Space
+from .common import Space, Unused
 from .room import Range
+
+#: What happens to the place of boot code, see ``add_options``.
+BOOT_CODE = ("auto", "keep", "free")
 
 # A run of good blocks: (first_block_index, number_of_blocks).
 Region = Tuple[int, int]
@@ -43,6 +46,10 @@ class Badblocks(Library):
                  help=f"Block size of {what} in bytes, for the list in the file "
                       f"(default: {blocksize}).")
         self.add_room_option(opts, what)
+        opts.add("boot-code", choices=BOOT_CODE, default="auto",
+                 help=f"The place of boot code in {what} (ext2/3/4, FAT): auto (default) leaves it to other formats if "
+                      "it is empty or only shows that this is no system disk; keep never does, free always does. "
+                      "Where no other format needs the place, the code stays.")
 
     @staticmethod
     def add_room_option(opts: Options, what: str, prefix: str = "") -> None:
@@ -90,15 +97,33 @@ class Badblocks(Library):
         return room.mark(self._space(data), ranges)
 
     @staticmethod
-    def unused_start(data) -> int:
-        """How many bytes at the start of a filesystem image are unused.
+    def unused(data, boot_code: str = "auto") -> Unused:
+        """Bytes that the filesystem does not use, although they are not bad.
 
-        ext2/3/4 begin at byte 1024. What is in front of that is for a boot
-        loader; if there is one, it is not unused.
+        Reserved sectors of FAT, the gap in front of the allocation table of
+        exFAT, the place of a boot loader in ext2/3/4 if there is none, and boot
+        code that only shows a message. Like :meth:`from_image`, ``data`` may
+        be a view. ``boot_code`` is one of :data:`BOOT_CODE`.
         """
-        if ext.read(data) is None or any(data[:ext.EXT_SUPERBLOCK]):
-            return 0
-        return ext.EXT_SUPERBLOCK
+        for filesystem in (ext, fat, exfat):
+            found = filesystem.unused(data, boot_code)
+            if found is not None:
+                return found
+        return Unused([], [])
+
+    @staticmethod
+    def free_bytes(blocks: Iterable[int], blocksize: int, size: int, unused: Unused) -> List[Range]:
+        """Bad blocks and unused bytes as ranges of bytes, in order, joined where
+        they touch. Only whole blocks: filesystems do not use a partial one at the end."""
+        ranges = sorted({*((block * blocksize, (block + 1) * blocksize) for block in blocks
+                           if (block + 1) * blocksize <= size), *unused.free})
+        joined: List[Range] = []
+        for begin, end in ranges:
+            if joined and begin <= joined[-1][1]:
+                joined[-1] = joined[-1][0], max(joined[-1][1], end)
+            else:
+                joined.append((begin, end))
+        return joined
 
     @staticmethod
     def usable_regions(badblocks: Iterable[int], total_blocks: int) -> List[Region]:

@@ -105,8 +105,11 @@ def test_badblocks_file_replaces_the_image_list(tmp_path):
     ("mp4", "sample.mp4"), ("mkv", "sample.webm"),
 ])
 def test_other_formats_at_the_start_of_ext(tmp_path, partner, sample):
-    """No bad blocks: only the first 1024 bytes and those behind the image are free."""
-    image = make_image(tmp_path, "mkfs.ext4", [], 2 * MIB, "-q", "-F")
+    """No bad blocks: only the first 1024 bytes and those behind the image are free.
+
+    With blocks of 1 KiB; with larger ones the rest of the first block is free, too.
+    """
+    image = make_image(tmp_path, "mkfs.ext4", [], 2 * MIB, "-q", "-F", "-b", "1024")
     out = tmp_path / "out.img"
     run("-m", "fs", partner, "-o", str(out), "-f", "random", f"--fs-file={image}", f"--{partner}-file={SAMPLES / sample}")
     result = out.read_bytes()
@@ -118,7 +121,7 @@ def test_other_formats_at_the_start_of_ext(tmp_path, partner, sample):
 
 
 def test_a_boot_loader_in_ext_is_kept(tmp_path):
-    image = make_image(tmp_path, "mkfs.ext2", [], 2 * MIB, "-q", "-F")
+    image = make_image(tmp_path, "mkfs.ext2", [], 2 * MIB, "-q", "-F", "-b", "1024")
     data = bytearray(image.read_bytes())
     data[:4] = b"boot"
     image.write_bytes(data)
@@ -240,11 +243,16 @@ def test_zip_in_exfat_and_ntfs(tmp_path, kind):
     image = make_marked_image(tmp_path, kind, (8 * MIB + 4096, 12 * MIB))
     out = tmp_path / "out.img"
     run("-m", "fs", "zip", "-o", str(out), "-f", "random", f"--fs-file={image}", f"--zip-file={SAMPLES / 'sample.zip'}")
+    source, result = image.read_bytes(), out.read_bytes()
+    # exFAT leaves a gap in front of its allocation table, which is free as well.
+    free = [(8 * MIB, 12 * MIB), *Badblocks.unused(source).free]
     with zipfile.ZipFile(out) as archive:
         assert archive.testzip() is None
-        assert all(8 * MIB < entry.header_offset < 12 * MIB for entry in archive.infolist())
-    source, result = image.read_bytes(), out.read_bytes()
-    assert result[:8 * MIB] == source[:8 * MIB]
+        assert all(any(begin <= entry.header_offset < end for begin, end in free) for entry in archive.infolist())
+    pos = 0
+    for begin, end in sorted(free):
+        assert result[pos:begin] == source[pos:begin]
+        pos = end
     assert result[12 * MIB:len(source)] == source[12 * MIB:]
     # ntfsfix expects the copy of the boot sector at the end of the file, not of
     # the volume, where the ZIP directory is now. Linux does not mind.

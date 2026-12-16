@@ -344,10 +344,21 @@ an input.
 - The image stays writable: filesystems never store anything in bad blocks, so
   the other formats survive even if the volume is filled completely.
 - `--fs-badblocks-file` replaces that list, e.g. for other filesystems.
-- The first 1024 bytes of ext2/3/4 are free, too, unless they contain a boot
-  loader. So such an image can also be a shell script, a PDF or a PNG, even
-  without any bad blocks. The boot sectors of FAT, exFAT and NTFS
-  are in the way there.
+- Some places are free without bad blocks, because the filesystem does not use them:
+
+  | Filesystem | Free | Larger with |
+  |---|---|---|
+  | ext2/3/4 | the first 1024 bytes, and behind the superblock the rest of the first block (with blocks larger than 2 KiB) | `mke2fs -b 65536`: 62 KiB |
+  | FAT | the boot code in the boot sector (from byte 62, with FAT32 from 90), reserved sectors that contain only zeros | `mkfs.vfat -R 2048`: 1 MiB |
+  | exFAT | the gap in front of the allocation table, and behind it | `mkfs.exfat -b 4M`: 4 MiB |
+
+  So an ext2/3/4 image can also be a shell script, a PDF or a PNG, and a FAT image
+  a PDF (its header goes into the boot code) and a ZIP, all without bad blocks.
+  In a container, they are free as well (with `--truecrypt-password`).
+- `--fs-boot-code` (or `--truecrypt-boot-code`) decides about the boot code. `auto`
+  (default): free if it is empty or only says that this is no system disk, as
+  after `mkfs.vfat`; `keep`: never; `free`: always, even if it starts a system.
+  Where no other format needs the place, the code stays.
 
 ## Modules
 A module is a file `<name>.py` or a package `<name>/` in a module directory;

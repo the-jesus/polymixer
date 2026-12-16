@@ -3,11 +3,15 @@
 import struct
 from typing import List, NamedTuple, Optional, Sequence, Tuple
 
-from .common import Space, store, unpack
+from .common import Space, Unused, store, unpack, zero_sectors
+
+#: Boot code that only says that this is no system disk, by mkfs.vfat and by Windows.
+NOT_BOOTABLE = (b"This is not a bootable disk", b"Remove disks or other media", b"NTLDR is missing", b"BOOTMGR is missing")
 
 
 class Volume(NamedTuple):
     sector: int
+    reserved: int  # sectors in front of the first FAT
     per_cluster: int  # sectors
     fats: List[int]  # offsets in bytes of the copies in use
     fat_size: int  # in bytes
@@ -63,7 +67,7 @@ def open_volume(data) -> Optional[Volume]:
             info = at + 488
     if not offsets:
         raise Exception("damaged FAT boot sector")
-    return Volume(sector, per_cluster, offsets, sectors * sector, first_data, clusters, bits, info)
+    return Volume(sector, reserved, per_cluster, offsets, sectors * sector, first_data, clusters, bits, info)
 
 
 def read(data) -> Optional[Tuple[List[int], int]]:
@@ -119,3 +123,23 @@ def _write(data, volume: Volume, fat: int, begin: int, end: int) -> None:
         pair, = struct.unpack_from("<H", table, at)
         struct.pack_into("<H", table, at, pair & 0xF | volume.bad << 4 if n & 1 else pair & 0xF000 | volume.bad)
     data[fat + first:fat + last] = bytes(table)
+
+
+def unused(data, boot_code: str = "auto") -> Optional[Unused]:
+    """The boot code, if there is none that starts a system, and sectors of zeros
+    among the reserved ones."""
+    volume = open_volume(data)
+    if volume is None:
+        return None
+    free, keep = [], []
+    code = 90 if volume.bits == 32 else 62  # behind the description of the volume
+    content = bytes(data[code:510])
+    if boot_code == "free" or boot_code == "auto" and (
+            not any(content) or any(text in content for text in NOT_BOOTABLE)):
+        free.append((code, 510))
+        keep.append((code, 510))
+    if volume.sector > 512 and not any(bytes(data[512:volume.sector])):
+        free.append((512, volume.sector))
+    # FAT32 has an FSInfo sector and a copy of the boot sectors there, which are not zero.
+    free += zero_sectors(data, 1, volume.reserved, volume.sector)
+    return Unused(free, keep)

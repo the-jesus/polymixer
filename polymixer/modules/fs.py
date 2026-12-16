@@ -17,9 +17,11 @@ class FS(Format):
     the image itself. ``--fs-badblocks-file`` replaces that list; with it, any
     block-based image works whose list uses the usual 0-based numbering.
 
-    ext2/3/4 also leave the first 1024 bytes to a boot loader. If there is
-    none, they are free as well, which is what formats need that have to begin
-    at the start of the file.
+    Bytes that the filesystem does not use are free as well: the first 1024
+    bytes of ext2/3/4 if there is no boot loader (what formats need that have
+    to begin at the start of the file), reserved sectors of FAT, the gap in front
+    of the allocation table of exFAT, and boot code that only shows a message
+    (``--fs-boot-code``).
     """
 
     requires = ("badblocks",)
@@ -42,20 +44,16 @@ class FS(Format):
             badblocks = badblocks_lib.read(self.opts.badblocks_file)
         else:
             badblocks, blocksize = badblocks_lib.from_image(data)
-        total_blocks = filesize // blocksize
-        unused = badblocks_lib.unused_start(data)
+        unused = badblocks_lib.unused(data, self.opts.boot_code)
 
+        # Everything else is the filesystem's, also a partial block at the end
+        # (e.g. the copy of the boot sector in NTFS).
         chunks: List[Chunk] = []
-        for start_block, count in badblocks_lib.usable_regions(badblocks, total_blocks):
-            begin = max(start_block * blocksize, unused)
-            end = (start_block + count) * blocksize
-            if begin < end:
-                chunks.append(Chunk(data[begin:end], at=begin))
-
-        # A trailing partial block (filesize not a multiple of blocksize) is
-        # good data too, e.g. the copy of the boot sector in NTFS.
-        tail_start = total_blocks * blocksize
-        if tail_start < filesize:
-            chunks.append(Chunk(data[tail_start:filesize], at=tail_start))
-
+        pos = 0
+        for begin, end in [*badblocks_lib.free_bytes(badblocks, blocksize, filesize, unused), (filesize, filesize)]:
+            if pos < begin:
+                chunks.append(Chunk(data[pos:begin], at=pos))
+            pos = end
+        # Boot code that shows a message stays, unless another format needs its place.
+        chunks += [Chunk(data[begin:end], at=begin, optional=True) for begin, end in unused.keep]
         return chunks

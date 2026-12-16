@@ -198,7 +198,8 @@ def test_zip_pdf_truecrypt_triple_polyglot(tmp_path):
     ok, report = readers_ok(out)
     assert ok, report
     assert header_magic(data) == b"TRUE"
-    assert data[128 * 1024:len(source) - 128 * 1024] == source[128 * 1024:-128 * 1024]
+    # The first KiB of the filesystem inside is free, as it has no boot loader.
+    assert data[129 * 1024:len(source) - 128 * 1024] == source[129 * 1024:-128 * 1024]
 
 
 def test_pdf_header_window_zero_pins_offset_zero(tmp_path):
