@@ -14,7 +14,7 @@ Answer these questions before writing code:
 2. **How does a reader find the rest?**
    - *By offsets* (ZIP, PDF, BMP): the format is **indexed**. Let the parts
      float and correct the offsets. Sections 2 to 4.
-   - *Block after block* (PNG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, zstd): the format is **sequential**. Foreign
+   - *Block after block* (PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, zstd): the format is **sequential**. Foreign
      bytes need an envelope. Section 5.
    - *At fixed positions* (filesystems, TrueCrypt): pin everything, and leave
      out what the format does not use. See `fs.py`.
@@ -174,6 +174,11 @@ class WAV(Format):
 - If your format consists of many independent blocks, use `spread(layout, sizes)`
   instead of `close`. It puts your blocks into the gaps between foreign bytes
   where they fit, and returns their positions (see `mkv.py`).
+
+If your format can skip only a little at once, or needs a certain place for
+another reason, implement `claim(layout)`. It runs when the fixed chunks and those with a
+limited window have a position, but before all others, which then take what you
+left. Return chunks with `at=` (see `jpeg.py`).
 
 `wrap()` is not limited to envelopes: return chunks from it whenever their size
 depends on where others are. If you also need to know what the other modules

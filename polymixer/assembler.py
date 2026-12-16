@@ -6,6 +6,8 @@ The pipeline is:
 2. place fixed chunks at their requested position;
 3. place flexible chunks wherever they still fit -- most constrained window
    first, then largest first; a chunk with ``after=`` waits for its anchor;
+   before the first chunk that may be anywhere, :meth:`Format.claim` lets a
+   format reserve places that depend on where the others are;
    chunks with a negative (end-relative) position are placed in their own
    negative coordinate space for now, *not yet* moved behind everything else
    (step 6 does that) -- see :meth:`Layout.resolve_end_chunks`.
@@ -63,7 +65,7 @@ class Assembler:
         modules = list(modules)
         layout = self.layout = Layout()
 
-        hints = self._place_round(layout, modules, lambda module: module.chunks())
+        hints = self._place_round(layout, modules, lambda module: module.chunks(), claim=True)
 
         pending = list(modules)
         for _ in range(MAX_WRAP_ROUNDS):
@@ -93,7 +95,8 @@ class Assembler:
 
     # -- placement ----------------------------------------------------------
 
-    def _place_round(self, layout: Layout, modules: List[Format], get_items) -> List[FillHint]:
+    def _place_round(self, layout: Layout, modules: List[Format], get_items,
+                     claim: bool = False) -> List[FillHint]:
         """Collect one round of chunks (:meth:`Format.chunks` or
         :meth:`Format.wrap`) from every module and place them, fixed first
         then flexible. Does *not* resolve end-relative chunks (the caller
@@ -109,10 +112,17 @@ class Assembler:
                 else:
                     item.module = module
                     (layout.optional if item.optional else chunks).append(item)
-        self._place_all(layout, chunks)
+        self._place_all(layout, chunks, modules if claim else [])
         return hints
 
-    def _place_all(self, layout: Layout, chunks: List[Chunk]) -> None:
+    @staticmethod
+    def _claim(layout: Layout, modules: List[Format]) -> None:
+        for module in modules:
+            for chunk in layout.run(module, module.claim, layout):
+                chunk.module = module
+                layout.place(chunk.at, chunk)
+
+    def _place_all(self, layout: Layout, chunks: List[Chunk], claiming: List[Format]) -> None:
         for chunk in chunks:
             if chunk.fixed:
                 layout.place(chunk.at, chunk)
@@ -131,6 +141,9 @@ class Assembler:
                 waiting.setdefault(id(chunk.after), []).append(index)
         while ready:
             chunk = flexible[heappop(ready)]
+            if claiming and self._window(chunk) == float("inf"):
+                self._claim(layout, claiming)
+                claiming = []
             if self._end_relative(chunk):
                 # Window counted from the end of the file: place it as late as
                 # possible, next to the other end-anchored chunks.
@@ -143,6 +156,7 @@ class Assembler:
         if waiting:
             first = flexible[min(min(indexes) for indexes in waiting.values())]
             raise LayoutError(f"{first.owner_name()} waits for a chunk (after=) that is never placed")
+        self._claim(layout, claiming)
 
     @staticmethod
     def _report_positions(layout: Layout, modules: List[Format]) -> None:

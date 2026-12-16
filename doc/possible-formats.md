@@ -38,7 +38,7 @@ https://docs.fileformat.com/
     - compile in a variable
 - bash ★★
     - `exit`
-- png / jpeg
+- png / jpeg (both done)
     - Possibly too easy to detect
     - exif
     - png ★

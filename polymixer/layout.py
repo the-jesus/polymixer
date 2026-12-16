@@ -107,6 +107,20 @@ class Layout:
         self._free_end[index:index + 1] = [b for _, b in rest]
         chunk.start = start
 
+    def release(self, chunk: Chunk) -> None:
+        """Give the place of a chunk back, for :meth:`Format.claim`."""
+        begin, end = chunk.start, chunk.end
+        self.tree.removei(begin, end, chunk)
+        index = bisect_right(self._free_begin, begin)  # of the next free range
+        first, last = index, index
+        if index and self._free_end[index - 1] == begin:
+            first, begin = index - 1, self._free_begin[index - 1]
+        if index < len(self._free_begin) and self._free_begin[index] == end:
+            last, end = index + 1, self._free_end[index]
+        self._free_begin[first:last] = [begin]
+        self._free_end[first:last] = [end]
+        chunk.start = None
+
     def _bounds(self, chunk: Chunk) -> Tuple[int, int]:
         low, high = chunk.window
         low = low if low is not None else 0

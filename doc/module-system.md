@@ -298,7 +298,10 @@ finds its salt, header and data where it expects them.
    | JPEG | 4 B | – | 64 KiB | larger regions need a new head every 64 KiB, *inside* the foreign data |
 
    The JPEG case works only if the foreign format leaves room at exactly
-   those spots – e.g. a TrueCrypt container with bad blocks there.
+   those spots – e.g. a TrueCrypt container with bad blocks there. So `jpeg`
+   does not use the `envelope` library: in `Format.claim(layout)`, before any
+   chunk without a limited window is placed, it puts the image as close to the
+   start as possible, and everything that floats ends up behind it.
 5. **Trailing data.** Almost all readers ignore bytes after the last block
    (`IEND`), so foreign data at the end of the file (ZIP directory, PDF
    trailer) needs no envelope.

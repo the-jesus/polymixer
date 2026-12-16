@@ -7,6 +7,8 @@ central property of the rework: a module that computes over foreign bytes
 gets the right result no matter the order the modules run in.
 """
 
+import random
+
 import pytest
 
 from polymixer.chunk import Chunk
@@ -275,3 +277,21 @@ def test_avoid_in_an_open_window():
     assert layout.find_position(chunk) == 0
     layout.place(0, Chunk(b"x" * 95, at=0))
     assert layout.find_position(chunk) == 200  # behind everything, and behind avoid
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_release_restores_the_free_space(seed):
+    rng = random.Random(seed)
+    layout, chunks = Layout(), []
+    for start in range(0, 60, 3):
+        chunk = Chunk(bytes(rng.randrange(1, 4)), at=start)
+        layout.place(start, chunk)
+        chunks.append(chunk)
+    rng.shuffle(chunks)
+    while chunks:
+        layout.release(chunks.pop())
+        kept = Layout()
+        for chunk in chunks:
+            kept.place(chunk.at, Chunk(bytes(chunk.size), at=chunk.at))
+        assert (layout._free_begin, layout._free_end) == (kept._free_begin, kept._free_end)
+        assert layout.gaps() == kept.gaps()

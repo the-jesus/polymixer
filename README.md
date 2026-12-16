@@ -228,6 +228,27 @@ doubles as the ZIP archive comment.
   moved. 7-Zip and bsdtar are fine.
 - Self-extracting archives and those in several parts are not supported.
 
+## JPEG notes
+- The image goes as close to the start as possible; if no other format needs a
+  place there, the output begins exactly like the source. Baseline and
+  progressive images both work, and so do Exif data, color profiles and several images in a file.
+- JPEG can skip at most 64 KiB at once. So a filesystem or a container has
+  to leave enough room in one piece near its start:
+
+  | With | Largest image |
+  |---|---|
+  | ZIP, PDF | any |
+  | ISO | any, unless its directories need more than 64 KiB; then about 32 KiB |
+  | TrueCrypt (`--truecrypt-new-salt`) | about 60 KiB, with `--truecrypt-no-hidden` 127 KiB |
+  | TrueCrypt, formatted with `mkfs.vfat -R 8192` or `mkfs.exfat -b 4M` inside | about 4 MiB (needs the password) |
+  | TrueCrypt with NTFS or a small FAT inside, and `--truecrypt-make-room=5M` | as much as you ask for |
+
+- The parts of a progressive image can be in several places. `jpegtran -progressive`
+  converts an image without loss.
+- Programs that go by the name of a file, e.g. MuPDF, need the right one (`.jpg` or `.pdf`).
+- A video behind the image (a "motion photo") may not be found any more; there is
+  a warning.
+
 ## TIFF notes
 - TIFF and BigTIFF with any compression, with several pages, tiles, reduced
   images, Exif and GPS data. Only the first 8 or 16 bytes have to be at the
@@ -376,13 +397,13 @@ There are two kinds of modules:
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
   (databases; the other formats are in free pages), `tar` (in members that the
   last file overwrites), `elf` (programs; their segments may be anywhere), `zstd` (also LZ4;
-  in skippable frames), `sevenzip` (7z archives), `tiff`, `png` (wraps
+  in skippable frames), `sevenzip` (7z archives), `tiff`, `jpeg` (in application segments of at most 64 KiB), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
   the whole 512-byte header there; `shell`, whose shebang must be the first
-  bytes of the file) cannot share it with the start of a PNG, WAV, WebP, AVI, MP3, FLAC, MP4 or MKV file; `--truecrypt-new-salt`
+  bytes of the file) cannot share it with the start of a PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4 or MKV file; `--truecrypt-new-salt`
   only reserves bytes 0-63 as a hint, not a real chunk, so their start
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
@@ -433,7 +454,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, zstd, and -- not yet implemented -- JPEG): a
+*sequential* (PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, zstd): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
@@ -443,6 +464,10 @@ format, so a sequential format can read exactly where the foreign bytes it
 needs to wrap begin and end and return new chunks -- an envelope, its own
 remaining data -- at exact positions (`at=`) instead of guessing with
 `window=`. `wrap`'s chunks are placed the same way as `chunks()`'s.
+
+`claim(layout)` is for a format that needs the first choice: it runs before
+the chunks that may be anywhere are placed, and returns chunks with `at=`.
+JPEG uses it, because it can skip only 64 KiB at once.
 
 `wrap()` is not pinned to running exactly twice: a module calls
 `layout.run_again()` from inside it to ask for another round, once its own
@@ -505,6 +530,7 @@ programs for each format, read-only and without root:
 | `check-pdf.sh FILE [TEXT] [PASSWORD]` | qpdf, Poppler, MuPDF and Ghostscript |
 | `check-riff.sh FILE` | WAV, WebP, AVI: every chunk, FFmpeg |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
+| `check-jpeg.sh FILE` | every segment, djpeg, ImageMagick, FFmpeg |
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
 | `check-tiff.sh FILE` | `tiffinfo`: list the pages, decode all of them |
 | `check-zstd.sh FILE` | `zstd` or `lz4`: decompress, list the frames |

@@ -166,6 +166,24 @@ def test_finalize_patches_end_up_in_the_output():
 # -- wrap(): the second placement round ----------------------------------
 
 
+@pytest.mark.parametrize("others", [[], [Chunk(b"free" * 100)]], ids=["nothing free", "something free"])
+def test_claim_comes_before_the_chunks_that_may_be_anywhere(others):
+    class Claiming(Format):
+        def chunks(self):
+            self.kept = Chunk(b"kept", at=0)
+            return [self.kept]
+
+        def claim(self, layout):
+            self.seen = [(chunk.start, chunk.size) for chunk in layout.chunks()]
+            layout.release(self.kept)
+            return [Chunk(b"claimed", at=30)]
+
+    module = Claiming()
+    out = Assembler().assemble([DummyModule([Chunk(b"window", window=(2, 50)), Chunk(b"fixed", at=20), *others]), module])
+    assert module.seen == [(0, 4), (4, 6), (20, 5)]
+    assert out[:37] == bytes(4) + b"window" + bytes(10) + b"fixed" + bytes(5) + b"claimed"
+
+
 def test_wrap_sees_every_chunks_final_position():
     """wrap() must run only once every module's chunks() call has a final
     position -- including another module's flexible chunk, and including

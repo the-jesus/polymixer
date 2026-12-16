@@ -131,6 +131,18 @@ class Format(Module):
     def chunks(self) -> List[Union[Chunk, FillHint]]:
         """Return the chunks (and fill hints) this module contributes."""
 
+    def claim(self, layout: "Layout") -> List[Chunk]:
+        """Reserve places that depend on where others are, before the rest is placed.
+
+        Called once, when all fixed chunks and those with a limited window have
+        a position, but not those that may be anywhere. So a format that is
+        picky about what is in front of its own data (JPEG can skip at most
+        64 KiB at once) can choose first, and the others take what is left.
+        Returns chunks with ``at=``. A chunk from :meth:`chunks` that only kept
+        a place free can be given back with :meth:`Layout.release`.
+        """
+        return []
+
     def wrap(self, layout: "Layout") -> List[Union[Chunk, FillHint]]:
         """Extra placement round(s), for sequential formats only.
 
