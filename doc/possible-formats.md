@@ -49,7 +49,7 @@ https://docs.fileformat.com/
     - possibly easy to detect
 - ogg
     - possibly with a wrong CRC
-- ar
+- ar (done)
 - bzip2
     - Appending works
 - xml

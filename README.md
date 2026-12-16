@@ -249,6 +249,16 @@ doubles as the ZIP archive comment.
 - A video behind the image (a "motion photo") may not be found any more; there is
   a warning.
 
+## Debian package notes
+- `ar` is for Debian packages (`.deb`) and static libraries (`.a`). The other formats are
+  in additional members called `_data`. Debian's rules say that programs have to ignore
+  such names, and `dpkg` and `apt` do.
+- A package begins with 132 fixed bytes. So TrueCrypt needs `--truecrypt-headers=backup`.
+- A library works with the usual linkers, but `nm`, `ranlib` and LLVM's `lld` mention that `_data`
+  is no object file, and `ar x` extracts it. Do not use it with `--whole-archive`.
+  Libraries for macOS, BSD and Windows are not supported.
+- The checksum of the package changes, so it does not fit into the index of an existing repository any more.
+
 ## TIFF notes
 - TIFF and BigTIFF with any compression, with several pages, tiles, reduced
   images, Exif and GPS data. Only the first 8 or 16 bytes have to be at the
@@ -396,14 +406,15 @@ There are two kinds of modules:
   with a `free` box after `ftyp`), `mkv` (MKV and WebM, with a `Void` element),
   `iso` (CD/DVD images; their files move to where there is room), `sqlite`
   (databases; the other formats are in free pages), `tar` (in members that the
-  last file overwrites), `elf` (programs; their segments may be anywhere), `zstd` (also LZ4;
+  last file overwrites), `ar` (Debian packages and
+  static libraries; in additional members), `elf` (programs; their segments may be anywhere), `zstd` (also LZ4;
   in skippable frames), `sevenzip` (7z archives), `tiff`, `jpeg` (in application segments of at most 64 KiB), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
   the whole 512-byte header there; `shell`, whose shebang must be the first
-  bytes of the file) cannot share it with the start of a PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4 or MKV file; `--truecrypt-new-salt`
+  bytes of the file) cannot share it with the start of a PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV or ar file; `--truecrypt-new-salt`
   only reserves bytes 0-63 as a hint, not a real chunk, so their start
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
@@ -454,7 +465,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, zstd): a
+*sequential* (PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, ar, zstd): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
@@ -531,6 +542,7 @@ programs for each format, read-only and without root:
 | `check-riff.sh FILE` | WAV, WebP, AVI: every chunk, FFmpeg |
 | `check-png.sh FILE` | every chunk and its CRC, ImageMagick, FFmpeg, `pngcheck` if installed |
 | `check-jpeg.sh FILE` | every segment, djpeg, ImageMagick, FFmpeg |
+| `check-deb.sh FILE` | `dpkg` and `apt` in a container of Docker: install the package |
 | `check-sqlite.sh FILE` | `sqlite3`: integrity, number of pages and rows |
 | `check-tiff.sh FILE` | `tiffinfo`: list the pages, decode all of them |
 | `check-zstd.sh FILE` | `zstd` or `lz4`: decompress, list the frames |

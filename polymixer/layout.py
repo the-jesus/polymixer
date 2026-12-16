@@ -19,6 +19,7 @@ therefore does not depend on the order of the modules.
 
 from bisect import bisect_right
 from dataclasses import dataclass, field
+from math import lcm
 from typing import Callable, List, Optional, Tuple
 
 from intervaltree import IntervalTree
@@ -78,6 +79,7 @@ class Layout:
         self.optional: List[Chunk] = []
         #: The file is at least this long.
         self.minimum = 0
+        self._multiple = 1
         self._end_of_file = 0
         self.watches: List[Watch] = []
         self.log: List[Change] = []
@@ -184,7 +186,15 @@ class Layout:
         if not self.tree.is_empty():
             begins.append(self.tree.begin())
             ends.append(self.tree.end())
-        return max(max(ends) - min(begins), self.minimum)
+        size = max(max(ends) - min(begins), self.minimum)
+        return size + -size % self._multiple
+
+    def round_size(self, multiple: int) -> None:
+        """The size of the file has to be a multiple of this; for ``wrap()``.
+
+        Bytes that are missing are added in front of the chunks at the end.
+        """
+        self._multiple = lcm(self._multiple, multiple)
 
     def resolve_end_chunks(self) -> List[Chunk]:
         """Move chunks placed at negative positions behind everything else.

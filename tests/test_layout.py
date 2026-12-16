@@ -77,6 +77,17 @@ def test_resolve_end_chunks_moves_negatives_behind_the_rest():
     assert layout.size == 14
 
 
+def test_round_size_adds_bytes_in_front_of_the_end():
+    layout = Layout()
+    layout.place(0, Chunk(b"01234", at=0))
+    tail = Chunk(b"TAIL", at=-4)
+    layout.place(tail.at, tail)
+    layout.round_size(4)
+    layout.round_size(6)
+    layout.resolve_end_chunks()
+    assert (layout.size, layout.position(tail), layout.gaps()) == (12, 8, [(5, 8)])
+
+
 def test_gaps_lists_the_holes():
     layout = Layout()
     layout.place(2, Chunk(b"xx", at=2))

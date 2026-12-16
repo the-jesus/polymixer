@@ -295,6 +295,7 @@ finds its salt, header and data where it expects them.
    | MP3 | 20 B | – | 256 MiB | a frame in the ID3 tag |
    | FLAC | 8 B | – | 16 MiB | a metadata block |
    | MP4 | 8 B | – | 4 GiB (64-bit size: more) | |
+   | ar (.deb) | 60 B | – | 9.3 GiB | even length; the file has to end with a member |
    | JPEG | 4 B | – | 64 KiB | larger regions need a new head every 64 KiB, *inside* the foreign data |
 
    The JPEG case works only if the foreign format leaves room at exactly
@@ -335,9 +336,9 @@ class PNG(Format):
 | Second placement round, `before=` / `after=`, `watch` / `patch` | core |
 
 The library (`polymixer/modules/envelope.py`) is used by `png`, `riff` (for `wav`, `webp` and `avi`), `mp3`, `flac`, `mp4`,
-`mkv`, `tar`, `zstd` and the stealth mode of `pdf`. `close` makes one envelope that spans all foreign bytes; `spread` makes
+`mkv`, `tar`, `ar`, `zstd` and the stealth mode of `pdf`. `close` makes one envelope that spans all foreign bytes; `spread` makes
 several, with the format's own blocks in the gaps between (point 3). The last
-four use `spread`. `png` and `wav` could as well, but their main block (all
+five use `spread`. `png` and `wav` could as well, but their main block (all
 `IDAT` chunks, `data`) cannot be divided and seldom fits into a gap. For `mp4`,
 the offset tables would have to follow each block.
 
