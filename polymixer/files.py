@@ -23,12 +23,12 @@ def write_file(path: str, blocks: Iterable) -> None:
     they have to be written elsewhere first. Besides, an error (disk full)
     leaves an existing file as it was.
     """
-    target = os.path.realpath(path)  # keep a symbolic link, replace its target
-    if os.path.exists(target) and not os.path.isfile(target):
-        with open(target, "wb") as handle:  # a device or a pipe
+    if os.path.exists(path) and not os.path.isfile(path):
+        with open(path, "wb") as handle:  # a device or a pipe, maybe by way of /dev/stdout
             handle.writelines(blocks)
         return
 
+    target = os.path.realpath(path)  # keep a symbolic link, replace its target
     directory, name = os.path.split(target)
     partial = os.path.join(directory, f".{name}.{os.getpid()}.part")
     try:

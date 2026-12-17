@@ -1,8 +1,12 @@
+import io
 import os
+import subprocess
+import sys
+import zipfile
 
 import pytest
 
-from conftest import SAMPLES
+from conftest import ROOT, SAMPLES
 from polymixer.files import map_file, write_file
 from test_integration import run
 
@@ -44,3 +48,11 @@ def test_empty_input_is_reported(tmp_path):
     (tmp_path / "empty").touch()
     with pytest.raises(ValueError, match="empty is empty"):
         map_file(str(tmp_path / "empty"))
+
+
+def test_output_to_a_pipe():
+    """/dev/stdout is a link to something that has no path."""
+    result = subprocess.run([sys.executable, "-m", "polymixer", "-m", "zip", "-o", "/dev/stdout",
+                             f"--zip-file={SAMPLES / 'sample.zip'}"], cwd=ROOT, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert zipfile.ZipFile(io.BytesIO(result.stdout)).testzip() is None
