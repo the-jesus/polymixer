@@ -296,6 +296,7 @@ finds its salt, header and data where it expects them.
    | FLAC | 8 B | – | 16 MiB | a metadata block |
    | MP4 | 8 B | – | 4 GiB (64-bit size: more) | |
    | ar (.deb) | 60 B | – | 9.3 GiB | even length; the file has to end with a member |
+   | HTML | 10 B | 11 B | – | a `<noframes>` element; need not end at the end of the file |
    | gzip | 16 B | 10 B | 64 KiB | an extra field in an empty member |
    | JPEG | 4 B | – | 64 KiB | larger regions need a new head every 64 KiB, *inside* the foreign data |
 

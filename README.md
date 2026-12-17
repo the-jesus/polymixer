@@ -271,6 +271,19 @@ doubles as the ZIP archive comment.
 - If possible, the content is in the first member of the file, for programs that only
   read one. `curl --compressed` does not accept files with several members at all.
 
+## HTML and SVG notes
+- The page is unchanged, and the other formats are in a `<noframes>` element behind it, which browsers
+  skip. If one of them needs a place near the start (TrueCrypt with `--truecrypt-new-salt`, PDF), the
+  output begins with such an element, and the page follows.
+- The browser loads the whole file: 50 MB take one or two seconds, 400 MB about five, but much longer
+  in Safari. On a web server, this is also what visitors download.
+- The name has to end with `.html`. Pages in UTF-16 are not supported. If a page does not say which
+  encoding it has, the output does.
+- If the other data happens to contain `</noframes>`, e.g. in an uncompressed HTML file in a ZIP, browsers
+  show what follows; there is a warning.
+- SVG images are XML, which cannot contain binary data. But a compressed one (`.svgz`) works with
+  the `gzip` module. Web servers have to send it with `Content-Encoding: gzip`.
+
 ## TIFF notes
 - TIFF and BigTIFF with any compression, with several pages, tiles, reduced
   images, Exif and GPS data. Only the first 8 or 16 bytes have to be at the
@@ -420,13 +433,13 @@ There are two kinds of modules:
   (databases; the other formats are in free pages), `tar` (in members that the
   last file overwrites), `ar` (Debian packages and
   static libraries; in additional members), `elf` (programs; their segments may be anywhere), `zstd` (also LZ4;
-  in skippable frames), `gzip` (in extra fields of the header), `sevenzip` (7z archives), `tiff`, `jpeg` (in application segments of at most 64 KiB), `png` (wraps
+  in skippable frames), `gzip` (in extra fields of the header), `html` (in a `<noframes>` element), `sevenzip` (7z archives), `tiff`, `jpeg` (in application segments of at most 64 KiB), `png` (wraps
   the foreign bytes in a private `prIv` chunk right after IHDR, sized exactly once
   every other module's chunk has a final position -- see "Sequential
   formats" below). A format whose own chunks are genuinely pinned to
   absolute byte 0 (`truecrypt` without `--truecrypt-new-salt`, which needs
   the whole 512-byte header there; `shell`, whose shebang must be the first
-  bytes of the file) cannot share it with the start of a PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, ar or gzip file; `--truecrypt-new-salt`
+  bytes of the file) cannot share it with the start of a PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, ar, gzip or HTML file; `--truecrypt-new-salt`
   only reserves bytes 0-63 as a hint, not a real chunk, so their start
   can sit there and the salt still works, whatever ends up in it.
 - **Libraries** contribute no chunks, only functions other modules use:
@@ -477,7 +490,7 @@ Flexible chunks are placed most constrained first, then largest first.
 
 Most formats are *indexed*: a reader jumps to whatever offset it needs, so
 foreign bytes anywhere in between are invisible to it. A few are
-*sequential* (PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, ar, gzip, zstd): a
+*sequential* (PNG, JPEG, WAV, WebP, AVI, MP3, FLAC, MP4, MKV, tar, ar, gzip, zstd, HTML): a
 reader walks one block after another, and foreign bytes in between would
 break it. Such a format implements `wrap(layout)` instead of fitting
 everything into `chunks()`. The core places every module's `chunks()`
