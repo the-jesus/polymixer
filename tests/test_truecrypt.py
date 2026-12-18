@@ -250,3 +250,39 @@ def test_impossible_options_are_reported(tmp_path, options, message):
 def test_too_small_for_a_container(tmp_path):
     (tmp_path / "in").write_bytes(bytes(200 * KIB))
     assert "too small" in fail(tmp_path, "-m", "truecrypt", f"--truecrypt-file={tmp_path / 'in'}")
+
+
+def test_no_backup_and_a_password_free_the_end(tmp_path):
+    """Then the module knows where the data ends, so the backup area can go."""
+    source = SAMPLES / "sample.tc"
+    out = tmp_path / "out.tc"
+    run("-m", "truecrypt", "-o", str(out), f"--truecrypt-file={source}", "--truecrypt-password=test",
+        "--truecrypt-headers=main", "--truecrypt-hidden-headers=none")
+    data = out.read_bytes()
+    assert len(data) == source.stat().st_size - AREA   # the backup area at the end is gone
+    assert headers(data) == {"main"}                   # opens with the main header, no backup
+    assert header_magic(data[:512], b"test")
+
+
+def test_no_backup_without_a_password_keeps_the_size(tmp_path):
+    """Without a password the last 128 KiB might be data, so they are kept."""
+    out = tmp_path / "out.tc"
+    run("-m", "truecrypt", "-o", str(out), f"--truecrypt-file={SAMPLES / 'sample.tc'}",
+        "--truecrypt-headers=main", "--truecrypt-hidden-headers=none")
+    assert len(out.read_bytes()) == (SAMPLES / "sample.tc").stat().st_size
+
+
+def test_a_concealing_document_can_hide_a_container(tmp_path):
+    """A .docx-like archive that strict readers open and that is also a container."""
+    with zipfile.ZipFile(tmp_path / "in.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", b"<w:document/>" * 50)
+    out = tmp_path / "out.docx"
+    run("-m", "zip", "truecrypt", "-o", str(out), "-f", "random", f"--zip-file={tmp_path / 'in.zip'}",
+        "--zip-conceal", "--zip-cover", f"--truecrypt-file={SAMPLES / 'sample.tc'}", "--truecrypt-password=test",
+        "--truecrypt-new-salt", "--truecrypt-headers=main", "--truecrypt-hidden-headers=none")
+    data = out.read_bytes()
+    with zipfile.ZipFile(out) as archive:
+        assert archive.testzip() is None
+        assert archive.namelist()[0] == "x"                 # the cover entry owns byte 0
+    assert data.rfind(b"PK\x05\x06") > len(data) - 600      # the directory ends the file
+    assert header_magic(data[:512], b"test")                # the container still opens

@@ -146,6 +146,13 @@ class TrueCrypt(Format):
     Whether there is a hidden volume cannot be told without its password
     (without a hidden volume, its headers are random), so they are kept by default.
 
+    When no backup header is wanted at all (both volumes ``main`` or ``none``)
+    and the container's password is given, the module knows where the data
+    really ends and drops the backup header area: the file then ends at the
+    data and no longer depends on its end, so a format that owns the end (e.g.
+    ``--zip-conceal``) can be combined with it. Without a password the last
+    128 KiB might be data rather than a backup area, so the size is kept then.
+
     Three independent features:
 
     * placing the encrypted data region while skipping bad filesystem blocks
@@ -179,7 +186,8 @@ class TrueCrypt(Format):
                  help="Which headers to keep. auto (default): both, but the backup header only if no other format "
                       "needs its place at the end. backup: the first 64 KiB are free for other formats, and "
                       "the container only opens with its backup header (veracrypt -m headerbak, "
-                      "cryptsetup --tcrypt-backup).")
+                      "cryptsetup --tcrypt-backup). main together with --truecrypt-hidden-headers=none (and the "
+                      "password) drops the backup area and frees the end of the file.")
         opts.add("hidden-headers", choices=("auto", "both", "main", "backup", "none"), default="auto",
                  help="The same for the hidden volume. none: it cannot be opened any more.")
         opts.flag("no-hidden", help="Do not keep the hidden volume's main header (512 bytes at 64 KiB); a "
@@ -268,8 +276,17 @@ class TrueCrypt(Format):
 
         # What nobody uses is random, as in any container. This includes the salt.
         data_end = regions[-1][1]
-        chunks += [FillHint(at=0, size=HEADER_SIZE), FillHint(at=-HEADER_SIZE, size=HEADER_SIZE),
-                   FillHint(at=data_end, size=HEADER_SIZE, extend=True)]
+        chunks.append(FillHint(at=0, size=HEADER_SIZE))
+        # Reserve the backup header area at the end, unless no backup header is
+        # wanted *and* a password told us where the data really ends. Without a
+        # password the last 128 KiB might be data, not a backup area, so the
+        # file is kept at its size then (see test_the_file_never_gets_smaller);
+        # with one, freeing the end lets another format own it (--zip-conceal).
+        if not self.outer.backup and not self.hidden.backup and self.outer.range is not None:
+            chunks.append(FillHint(at=data_end, size=0, extend=True))
+        else:
+            chunks += [FillHint(at=-HEADER_SIZE, size=HEADER_SIZE),
+                       FillHint(at=data_end, size=HEADER_SIZE, extend=True)]
 
         for volume, wanted in (self.outer, self.opts.headers), (self.hidden, self.opts.hidden_headers):
             if volume.main:

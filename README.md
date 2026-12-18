@@ -120,9 +120,11 @@ doubles as the ZIP archive comment.
 - With it, a `.docx` or `.xlsx` can at the same time be, for example, a PDF (tested: LibreOffice opens the
   document, `pdftotext` reads the PDF).
 - The ZIP **owns byte 0 and the end of the file**: the directory has to be the last thing, so the other
-  formats must leave the start and the end free. A format that needs the end (a TrueCrypt backup header, a
-  large container) only fits if it gives the end up -- e.g. no backup header and the container's last blocks
-  marked free in its filesystem. The error names how many bytes are in the way.
+  formats must leave the start and the end free. A format that needs the end only fits if it gives the end
+  up. A **TrueCrypt/VeraCrypt container** does so with `--truecrypt-headers=main --truecrypt-hidden-headers=none`
+  (and its password, so the module knows where the data ends): the backup header area then falls away, and
+  the file ends at the container's data. Tested: a `.docx` that LibreOffice opens and `cryptsetup`/VeraCrypt
+  mounts at the same time. The error names how many bytes are in the way.
 - `--zip-cover` owns byte 0 with a tiny throwaway entry (named `x`), so the first real entry need not sit
   there and whatever a format needs right at the front lands inside the cover's compressed size. `.odt`/
   `.ods`/`.epub` require their own first entry, so the cover is not for them.
