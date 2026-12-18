@@ -37,6 +37,7 @@ KINDS = {
     "ext4, sparse_super2": (64, *EXT, "-t", "ext4", "-b", "1024", "-O", "sparse_super2"),
     "ext4, no flex_bg": (64, *EXT, "-t", "ext4", "-b", "1024", "-O", "^flex_bg,^resize_inode"),
     "FAT12": (4, *VFAT, "-F", "12"), "FAT16": (32, *VFAT, "-F", "16"), "FAT32": (64, *VFAT, "-F", "32"),
+    "FAT32, few clusters": (64, *VFAT, "-F", "32", "-s", "8"),
     "exFAT": (64, *EXFAT), "NTFS": (64, *NTFS), "NTFS, 64K": (64, *NTFS, "-c", "65536"),
 }
 

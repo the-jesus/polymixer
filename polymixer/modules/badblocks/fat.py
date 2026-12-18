@@ -52,8 +52,11 @@ def open_volume(data) -> Optional[Volume]:
     clusters = (total - first_data) // per_cluster
     if clusters <= 0:
         return None
-    # The number of clusters alone decides between FAT12, FAT16 and FAT32.
-    bits = 12 if clusters < 4085 else 16 if clusters < 65525 else 32
+    # FAT32 has its own field for the size of the table, and Linux goes by that. The
+    # specification wants at least 65525 clusters, but mkfs.vfat also makes smaller ones.
+    bits = 32 if not fat_size else 12 if clusters < 4085 else 16
+    if bits == 16 and clusters >= 65525:
+        raise Exception("damaged FAT image: too many clusters for FAT16")
     if sectors * sector * 8 < (clusters + 2) * bits or (reserved + fats * sectors) * sector > len(data):
         raise Exception("damaged FAT image: its allocation table is too short")
 
