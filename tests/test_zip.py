@@ -8,6 +8,7 @@ any size, so the usual readers can check the result.
 import io
 import shutil
 import subprocess
+import sys
 import zipfile
 
 import pytest
@@ -141,3 +142,16 @@ def test_truncated_zip_is_reported(tmp_path):
     (tmp_path / "in.zip").write_bytes(data[1000:])
     with pytest.raises(ValueError, match="damaged ZIP"):
         mix(tmp_path / "in.zip")
+
+
+def test_python_program(tmp_path):
+    """Python runs archives with a ``__main__.py``, and imports modules from them."""
+    with zipfile.ZipFile(tmp_path / "in.pyz", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("__main__.py", "import pkg\nprint('result', pkg.VALUE)\n")
+        archive.writestr("pkg/__init__.py", "VALUE = 42\n")
+    out = tmp_path / "out.pyz"
+    run("-m", "truecrypt", "zip", "pdf", "-o", str(out), "-f", "random", f"--zip-file={tmp_path / 'in.pyz'}",
+        f"--truecrypt-file={SAMPLES / 'sample.tc'}", "--truecrypt-new-salt", "--truecrypt-password=test",
+        f"--pdf-file={SAMPLES / 'sample.pdf'}")
+    result = subprocess.run([sys.executable, str(out)], capture_output=True, text=True)
+    assert (result.stdout, result.stderr) == ("result 42\n", "")

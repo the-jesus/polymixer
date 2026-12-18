@@ -105,6 +105,12 @@ doubles as the ZIP archive comment.
 - 7-Zip looks for the start of an archive only near the beginning of the file.
   If the first ZIP entry comes many megabytes later, it does not recognise the
   file; `unzip`, Python and others, which start from the end, do.
+- Many formats are ZIP archives. These work with the `zip` module: `.jar` files (Java, also
+  signed ones), `.epub` (tested with Calibre), and Python programs, i.e. archives with a
+  `__main__.py`. Start the latter with `python output.pyz`; a `#!` line in front of the archive gets lost.
+- Documents (`.docx`, `.xlsx`, `.odt`, `.ods`) **do not work in LibreOffice** (tested: 26.2). It only accepts
+  archives that begin at the first byte and end at the last one, without gaps in between.
+  Microsoft Office has not been tested.
 
 ## WAV notes
 - Classic WAV files up to 4 GiB in total, with any sample format. RF64 is not
