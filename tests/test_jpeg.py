@@ -107,6 +107,16 @@ def test_random_places(tmp_path, seed):
     assert without_ours(out) == source
 
 
+@pytest.mark.parametrize("begin, first", [(64, True), (30, False)])
+def test_jfif_header_with_a_preview(tmp_path, begin, first):
+    """It comes first wherever there is room for it."""
+    preview = segment(0xE0, JFIF[:-2] + b"\3\1" + b"rgb" * 3)
+    source = b"\xff\xd8" + preview + jpeg(5000)[20:]
+    out = mix(source, tmp_path, *holes((begin, 512)))
+    assert without_ours(out) == source
+    assert out.startswith(source[:2 + len(preview)]) == first
+
+
 def test_a_short_window_is_respected(tmp_path):
     """The header of a PDF has to start in the first KiB."""
     source = jpeg(5000, more=segment(0xE1, b"Exif\0\0" + bytes(3000)))

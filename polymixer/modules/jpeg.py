@@ -30,8 +30,9 @@ HEAD_SIZE = 4  # marker and size, which counts itself
 REACH = 2 + 65535  # size of the largest segment, with its marker
 #: Something that begins a segment. The others belong to a scan.
 MARKER = re.compile(rb"\xff+([\x80-\xcf\xd8-\xfe])")
-#: Programs expect the JFIF header first. With it, our head still fits into a TrueCrypt salt.
-MAX_START = 64 - HEAD_SIZE
+#: Programs expect the JFIF header first, so it keeps its place. With a preview image it can be
+#: long; then it is only a block like the others, which comes first if there is room.
+JFIF_END = 2 + 2 + 16  # without one
 
 Range = Tuple[int, int]
 
@@ -50,7 +51,7 @@ class JPEG(Format):
         self.blocks = self._read_blocks()
         start = 2
         begin, end = self.blocks[0]
-        if self.data[begin + 1] == APP0 and end <= MAX_START and len(self.blocks) > 1:
+        if self.data[begin + 1] == APP0 and end <= JFIF_END and len(self.blocks) > 1:
             start = end
             del self.blocks[0]
         # Without the second chunk, the next one could leave no room for a head.
