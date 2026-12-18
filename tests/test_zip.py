@@ -202,6 +202,45 @@ def test_conceal_refuses_a_stored_entry_with_foreign_bytes_behind_it(tmp_path):
         mix(tmp_path / "in.zip", foreign, conceal=True)
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_conceal_writes_large_sizes_into_the_zip64_field(tmp_path, monkeypatch, stream):
+    """The local header and the directory have to agree on them."""
+    with open(tmp_path / "in.zip", "wb") as handle:
+        with zipfile.ZipFile(Unseekable(handle) if stream else handle, "w", zipfile.ZIP_DEFLATED) as archive:
+            with archive.open("large.txt", "w", force_zip64=True) as member:
+                member.write(b"a" * 5000)
+    monkeypatch.setattr(zip_module, "LIMIT32", 3000)
+    blob, _ = mix(tmp_path / "in.zip", Block(Chunk(b"Z" * 1000, window=(0, 10 ** 6))), conceal=True)
+    check(blob, ["large.txt"], tmp_path)
+    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+        compressed = archive.infolist()[0].compress_size
+    assert compressed > 1000
+    assert struct.unpack_from("<II", blob, 18) == (zip_module.FULL32, zip_module.FULL32)
+    assert struct.unpack_from("<HHQQ", blob, 30 + len("large.txt")) == (1, 16, 5000, compressed)
+
+
+def test_conceal_refuses_large_sizes_without_a_field(tmp_path, monkeypatch):
+    with zipfile.ZipFile(tmp_path / "in.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("large.txt", b"a" * 5000)
+    monkeypatch.setattr(zip_module, "LIMIT32", 3000)
+    with pytest.raises(Exception, match="'large.txt'.*no room for that size"):
+        mix(tmp_path / "in.zip", Block(Chunk(b"Z" * 1000, window=(0, 10 ** 6))), conceal=True)
+
+
+def test_conceal_and_encrypted_entries(tmp_path):
+    """The password check of 'zip -P' depends on the data descriptor, which would have to go."""
+    if not shutil.which("zip") or not shutil.which("unzip"):
+        pytest.skip("zip or unzip not installed")
+    (tmp_path / "a.txt").write_bytes(b"hello " * 1000)
+    subprocess.run(["zip", "-q", "-P", "test", "in.zip", "a.txt"], cwd=tmp_path, check=True)
+    foreign = Chunk(b"Z" * 1000, window=(0, 10 ** 6))
+    with pytest.raises(Exception, match="'a.txt' cannot hide foreign bytes: it is encrypted"):
+        mix(tmp_path / "in.zip", Block(foreign), conceal=True)
+    blob, _ = mix(tmp_path / "in.zip", Block(Chunk(b"Z" * 1000, at=0)))
+    (tmp_path / "out.zip").write_bytes(blob)
+    subprocess.run(["unzip", "-tq", "-P", "test", str(tmp_path / "out.zip")], check=True, capture_output=True)
+
+
 def test_conceal_refuses_a_format_that_claims_the_end(tmp_path):
     make_zip(tmp_path / "in.zip")
     foreign = Block(Chunk(b"Z" * 100000, at=-100000))

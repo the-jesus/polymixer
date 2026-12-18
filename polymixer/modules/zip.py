@@ -140,11 +140,18 @@ class Entry:
         descriptor stays behind as meaningless bytes. Not possible for
         encrypted entries, whose password check depends on the flag.
         """
+        if (self.flags & HAS_DESCRIPTOR and not self.flags & ENCRYPTED
+                and max(self.uncompressed, self.compressed, offset) >= LIMIT32):
+            self._complete_header(local)
+
+    def _complete_header(self, local: Chunk) -> bool:
+        """Write checksum and sizes into the local header, so it needs no data descriptor.
+
+        Returns False, and changes nothing, if the sizes need ZIP64 and the
+        header has no field for them.
+        """
         sizes = self.uncompressed, self.compressed
-        if (not self.flags & HAS_DESCRIPTOR or self.flags & ENCRYPTED
-                or max(*sizes, offset) < LIMIT32):
-            return
-        if max(sizes) >= FULL32:
+        if max(sizes) >= LIMIT32:
             name, extra = struct.unpack_from("<HH", local.data, 26)
             pos = 30 + name
             for kind, field in split_extra(bytes(local.data[pos:pos + extra])):
@@ -152,14 +159,15 @@ class Entry:
                     break
                 pos += len(field)
             else:
-                return  # no room for the real sizes
+                return False
             local.patch(pos + 4, struct.pack("<QQ", *sizes))
             sizes = FULL32, FULL32
         self.flags &= ~HAS_DESCRIPTOR
         local.patch(6, struct.pack("<H", self.flags))
         local.patch(14, struct.pack("<III", self.crc, sizes[1], sizes[0]))
+        return True
 
-    def conceal(self, extended: int) -> None:
+    def conceal(self, local: Chunk, extended: int) -> None:
         """Declare ``extended`` compressed bytes, so foreign bytes that follow
         the real deflate stream count as part of this entry and readers skip
         them. Moves the sizes into the header and drops the data descriptor.
@@ -168,11 +176,16 @@ class Entry:
         """
         if self.method != DEFLATED:
             raise ValueError("only a deflated entry can conceal foreign bytes")
-        self.flags &= ~HAS_DESCRIPTOR
+        if self.flags & ENCRYPTED and self.flags & HAS_DESCRIPTOR:
+            # With a descriptor, the password is checked against the time instead of
+            # the checksum. The check is encrypted, so it cannot be changed.
+            raise ValueError("it is encrypted and has its sizes behind the data (as 'zip -e' does it)")
         self.compressed = extended
+        if not self._complete_header(local):
+            raise ValueError("it has 4 GiB or more, and its header has no room for that size")
         raw = bytearray(self.raw)
         struct.pack_into("<H", raw, 8, self.flags)
-        struct.pack_into("<II", raw, 20, extended, self.uncompressed & FULL32)
+        struct.pack_into("<II", raw, 20, extended, min(self.uncompressed, FULL32))
         self.raw = bytes(raw)
 
     def record(self, offset: int) -> bytes:
@@ -401,17 +414,19 @@ class ZIP(Format):
         for index, chunk in enumerate(mine):
             entry, span_end = chunk.tag, starts[index + 1]
             if span_end <= chunk.end:
+                entry.drop_descriptor(chunk, chunk.start)
                 continue  # the next entry follows directly; nothing to swallow
+            name = bytes(chunk.data[30:30 + struct.unpack_from("<H", chunk.data, 26)[0]]).decode(errors="replace")
             if entry.method != DEFLATED:
-                name = bytes(chunk.data[30:30 + struct.unpack_from("<H", chunk.data, 26)[0]])
-                raise Exception(f"--zip-conceal: the stored entry {name.decode(errors='replace')!r} is followed by "
+                raise Exception(f"--zip-conceal: the stored entry {name!r} is followed by "
                                 f"{span_end - chunk.end} foreign bytes; only a deflated entry can hide them")
             extended = span_end - (chunk.start + local_data_offset(chunk))
             if extended >= LIMIT32:
                 raise Exception("--zip-conceal: more than 4 GiB would have to hide in one entry")
-            entry.conceal(extended)
-            chunk.patch(6, struct.pack("<H", entry.flags))
-            chunk.patch(14, struct.pack("<III", entry.crc, extended, entry.uncompressed & FULL32))
+            try:
+                entry.conceal(chunk, extended)
+            except ValueError as error:
+                raise Exception(f"--zip-conceal: the entry {name!r} cannot hide foreign bytes: {error}")
 
         records = b"".join(chunk.tag.record(chunk.start) for chunk in mine)
         count = len(mine)

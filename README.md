@@ -132,6 +132,8 @@ doubles as the ZIP archive comment.
   `.odt`/`.epub`, the `META-INF/` directory entry of some `.jar`s, an uncompressed Python archive) hands the
   bytes out as its content, so a format fits only where no entry is stored in front of its bytes. On their
   own, all of these work.
+- Encrypted entries made by `zip -e` cannot have foreign bytes behind them either, because their password
+  would no longer be accepted; there is an error. Without `--zip-conceal` they work.
 - `zipinfo -l` shows a compressed size larger than the uncompressed one, and **7-Zip** warns about "data
   after the end of the payload data" (but still extracts). Other tools accept it silently.
 
