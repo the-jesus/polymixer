@@ -335,29 +335,32 @@ existing file only when it is complete. It may therefore have the same name as
 an input.
 
 ## Shell notes
-- The output begins with a few lines that find the script in the file and pipe it
-  into bash. So in the script `$0` is only `bash`.
-- `--shell-header-file=FILE` replaces these lines. `samples/header.sh` puts the name of
-  the output file into `$F`, so that the script can use the other formats in it:
+- Nothing changes for the script: `$0` is the output file, and arguments, standard input and the
+  exit status work. So it can use the other formats in its own file:
 
   ```bash
-  polymixer -o poly.sh -m shell zip --zip-file=samples/sample.zip \
-      --shell-file=samples/sample-header.sh --shell-header-file=samples/header.sh
+  polymixer -o poly.sh -m shell zip pdf --shell-file=samples/sample.sh \
+      --zip-file=samples/sample.zip --pdf-file=samples/sample.pdf
+  bash poly.sh          # says what is in the file
+  bash poly.sh list     # lists the files in the ZIP
   ```
 
-- In the header, `@OFFSET@` becomes the position of the script (for `tail -c+`), and
-  `@SIZE@` its size. The header has to end with `exit` or `exec`, because bash would
-  run the other formats as commands otherwise.
-- This header also passes on arguments and standard input:
+- If there is room at the start of the file, the script stays there as it is. Otherwise only its first
+  line does, and a jump to the rest follows. Both together have about 50 bytes, with
+  `#!/usr/bin/env bash` about 60, so they fit into the salt of a TrueCrypt container (`--truecrypt-new-salt`).
+- `--shell-jump` chooses how it jumps:
 
-  ```bash
-  #!/bin/bash
-  F="$0" exec bash <(tail -c+@OFFSET@ "$0") "$@"
-  ```
+  | Value | Command | Remarks |
+  |---|---|---|
+  | `source` | `. <(tail ... \| head ...)` | for bash, but not version 3.2 of macOS; `${BASH_SOURCE[0]}` is not `$0` any more |
+  | `eval` | `eval "$(tail ... \| head ...)"` | for every shell; `$?` is lost at a jump |
+  | `pipe` | `tail ... \| head ... \| bash` | in a new shell, where `$0` is only `bash`; without arguments and input |
+  | `auto` (default) | `source` for bash, otherwise `eval` | |
 
-- `$F` may be a relative path, so use it before any `cd`.
-- Up to 64 bytes (12 of them for `@OFFSET@`) fit together with
-  `--truecrypt-new-salt`; a longer header works with other formats.
+- If there are only small gaps between the other formats, e.g. in the bad blocks of a container, the
+  script is divided between two commands. To find such places, Polymixer needs `bash`; without it, or
+  if the gaps are too small, the whole script goes to the end of the file.
+- In a divided script, `$!` changes at a jump, and there is an additional variable `__self`.
 
 ## Encrypted container notes
 - A container has up to four headers, and each is enough to open a volume: the

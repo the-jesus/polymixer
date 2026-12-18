@@ -197,7 +197,7 @@ def test_shell_runs_from_a_path_with_spaces(tmp_path):
     out.parent.mkdir()
     run("-m", "shell", "-o", str(out), f"--shell-file={SAMPLES / 'sample.sh'}")
     result = subprocess.run(["bash", str(out)], capture_output=True, text=True)
-    assert result.stdout == "Hello from a polymixer polyglot.\n"
+    assert result.stdout == "Hello from a polymixer polyglot.\n  1. shell script\n"
     assert result.stderr == ""
 
 
