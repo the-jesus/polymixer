@@ -115,6 +115,17 @@ def test_size_in_a_pax_header(tmp_path):
     assert members(out)["big.txt"][4] == b"b" * 1500
 
 
+def test_name_that_looks_compressed(tmp_path):
+    """bzip2 files begin with BZ, but so can the name of the first file."""
+    source = tmp_path / "in.tar"
+    with tarfile.open(source, "w") as archive:
+        info = tarfile.TarInfo("BZflag.txt")
+        info.size = 5
+        archive.addfile(info, io.BytesIO(b"hello"))
+    blob = mix(source, Chunk(b"x" * 1000, at=2048))
+    assert members(blob) == members(source.read_bytes())
+
+
 @pytest.mark.parametrize("damage, message", [
     (lambda data: b"\x1f\x8b" + data, "compressed with gzip"),
     (lambda data: b"x" + data, "not a tar archive"),

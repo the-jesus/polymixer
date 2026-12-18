@@ -42,7 +42,7 @@ class Tar(Format):
     def chunks(self) -> List[Chunk]:
         self.data = map_file(self.opts.file)
         kind = COMPRESSED.get(bytes(self.data[:2]))
-        if kind:
+        if kind and not self._valid(bytes(self.data[:BLOCK])):  # the first name may begin like that, too
             raise Exception(f"{self.opts.file} is compressed with {kind}; unpack that first")
         self._read_members()
 
