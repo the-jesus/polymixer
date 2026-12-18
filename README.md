@@ -108,9 +108,30 @@ doubles as the ZIP archive comment.
 - Many formats are ZIP archives. These work with the `zip` module: `.jar` files (Java, also
   signed ones), `.epub` (tested with Calibre), and Python programs, i.e. archives with a
   `__main__.py`. Start the latter with `python output.pyz`; a `#!` line in front of the archive gets lost.
-- Documents (`.docx`, `.xlsx`, `.odt`, `.ods`) **do not work in LibreOffice** (tested: 26.2). It only accepts
-  archives that begin at the first byte and end at the last one, without gaps in between.
-  Microsoft Office has not been tested.
+- Documents (`.docx`, `.xlsx`, `.odt`, `.ods`) in **modern LibreOffice** (24.2, 26.2) need `--zip-conceal`
+  (see below); the normal output, with the other formats in gaps between the entries, is rejected. Older
+  LibreOffice (7.4) still opened it. Microsoft Office has not been tested. `.jar`, `.epub` and Python
+  programs do not need `--zip-conceal`.
+
+### `--zip-conceal`
+- Hides the other formats **inside** the entries' declared compressed size instead of in open gaps, so a
+  strict reader sees a gap-free archive from byte 0 to the directory. A deflated entry stops decoding at its
+  end marker and ignores the bytes behind it, up to the declared size.
+- With it, a `.docx` or `.xlsx` can at the same time be, for example, a PDF (tested: LibreOffice opens the
+  document, `pdftotext` reads the PDF).
+- The ZIP **owns byte 0 and the end of the file**: the directory has to be the last thing, so the other
+  formats must leave the start and the end free. A format that needs the end (a TrueCrypt backup header, a
+  large container) only fits if it gives the end up -- e.g. no backup header and the container's last blocks
+  marked free in its filesystem. The error names how many bytes are in the way.
+- `--zip-cover` owns byte 0 with a tiny throwaway entry (named `x`), so the first real entry need not sit
+  there and whatever a format needs right at the front lands inside the cover's compressed size. `.odt`/
+  `.ods`/`.epub` require their own first entry, so the cover is not for them.
+- Every entry that has foreign bytes behind it must be **deflated**. A stored entry (the `mimetype` of
+  `.odt`/`.epub`, the `META-INF/` directory entry of some `.jar`s, an uncompressed Python archive) hands the
+  bytes out as its content, so a format fits only where no entry is stored in front of its bytes. On their
+  own, all of these work.
+- `zipinfo -l` shows a compressed size larger than the uncompressed one, and **7-Zip** warns about "data
+  after the end of the payload data" (but still extracts). Other tools accept it silently.
 
 ## WAV notes
 - Classic WAV files up to 4 GiB in total, with any sample format. RF64 is not

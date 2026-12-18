@@ -22,6 +22,9 @@ from polymixer.module import Format, Options
 
 #: The archive comment length is a 16-bit field.
 MAX_COMMENT = 0xFFFF
+#: In conceal mode, how many trailing bytes a strict reader (LibreOffice)
+#: still accepts behind the directory as the archive comment.
+CONCEAL_TRAILING = 512
 
 #: "The value is in the ZIP64 structures instead."
 FULL16 = 0xFFFF
@@ -45,6 +48,7 @@ ZIP64_EXTRA = 1
 ZIP64_VERSION = 45
 HAS_DESCRIPTOR = 0x08  # flag: sizes and CRC follow the data
 ENCRYPTED = 0x01
+DEFLATED = 8
 
 
 def split_extra(extra: bytes) -> List[Tuple[int, bytes]]:
@@ -72,7 +76,7 @@ class Entry:
         if pos + RECORD.size > len(data) or data[pos:pos + 4] != RECORD_SIGNATURE:
             raise ValueError("damaged ZIP: central directory record not found")
         fields = RECORD.unpack_from(data, pos)
-        self.flags, self.crc = fields[3], fields[7]
+        self.flags, self.method, self.crc = fields[3], fields[4], fields[7]
         self.compressed, self.uncompressed = fields[8:10]
         name, extra, comment = fields[10:13]
         self.offset = fields[16]
@@ -155,6 +159,22 @@ class Entry:
         local.patch(6, struct.pack("<H", self.flags))
         local.patch(14, struct.pack("<III", self.crc, sizes[1], sizes[0]))
 
+    def conceal(self, extended: int) -> None:
+        """Declare ``extended`` compressed bytes, so foreign bytes that follow
+        the real deflate stream count as part of this entry and readers skip
+        them. Moves the sizes into the header and drops the data descriptor.
+        Only valid for a deflated entry, whose end marker stops decoding before
+        the foreign bytes; a stored entry would hand them out as content.
+        """
+        if self.method != DEFLATED:
+            raise ValueError("only a deflated entry can conceal foreign bytes")
+        self.flags &= ~HAS_DESCRIPTOR
+        self.compressed = extended
+        raw = bytearray(self.raw)
+        struct.pack_into("<H", raw, 8, self.flags)
+        struct.pack_into("<II", raw, 20, extended, self.uncompressed & FULL32)
+        self.raw = bytes(raw)
+
     def record(self, offset: int) -> bytes:
         """The central directory record for an entry that is now at ``offset``."""
         if not self.zip64 and offset < LIMIT32:
@@ -216,6 +236,23 @@ def read_directory(data) -> Directory:
     return result
 
 
+def local_data_offset(chunk: Chunk) -> int:
+    """Where the compressed data starts inside a local entry chunk."""
+    name, extra = struct.unpack_from("<HH", chunk.data, 26)
+    return 30 + name + extra
+
+
+def make_cover() -> Chunk:
+    """A tiny deflated entry for byte 0 (--zip-cover). In conceal mode its
+    declared compressed size later swallows whatever lands before the first
+    real entry, so the archive can own byte 0 without pinning a real entry
+    there."""
+    name, data = b"x", b"\x03\x00"  # an empty deflate stream
+    local = struct.pack("<4sHHHHHIIIHH", LOCAL_SIGNATURE, 20, 0, DEFLATED, 0, 0, 0, len(data), 0, len(name), 0)
+    record = RECORD.pack(RECORD_SIGNATURE, 20, 20, 0, DEFLATED, 0, 0, 0, len(data), 0, len(name), 0, 0, 0, 0, 0, 0)
+    return Chunk(local + name + data, at=0, tag=Entry(record + name, 0))
+
+
 class ZIP(Format):
     """ZIP archive (and ZIP-based formats: docx, odt, jar, apk, epub ...).
 
@@ -229,16 +266,41 @@ class ZIP(Format):
     latter also because of the other formats in the file). This changes the
     size of the directory, so it is not built before everything else has its
     place, see :meth:`wrap`.
+
+    ``--zip-conceal`` is for strict readers (modern LibreOffice, Office) that
+    reject a file with bytes between the archive start and its directory. The
+    archive then owns byte 0, and each deflated entry's declared compressed
+    size reaches up to the next entry, so the other formats' bytes (and gap
+    filler) count as that entry's ignored trailing data instead of an open gap.
+    The directory ends the file, so the other formats have to leave the start
+    and the end of the file free -- how they do that is their own business (a
+    container might drop its backup header and free its last blocks). An entry
+    with foreign bytes behind it must be deflated: a stored entry would hand
+    them out as its content. See :meth:`_wrap_conceal`.
     """
 
     def options(self, opts: Options) -> None:
         opts.add("file", required=True, metavar="FILE", help="Source ZIP archive.")
         opts.flag("first-header", help="Pin the first entry to offset 0, so the file starts with PK\\x03\\x04.")
+        opts.flag("conceal", help="Hide the other formats inside the entries' compressed size instead of in open "
+                                  "gaps, so strict readers (modern LibreOffice and Office) accept the archive. The "
+                                  "ZIP owns byte 0 and the directory ends the file, so the other formats have to "
+                                  "leave the start and the end free; every entry that has foreign bytes behind it "
+                                  "must be deflated.")
+        opts.flag("cover", help="With --zip-conceal: own byte 0 with a tiny throwaway entry instead of the first "
+                                "real one, so another format may use the bytes right after it. The first real entry "
+                                "then need not be at byte 0 (but .odt/.ods/.epub require theirs there, so not for "
+                                "those).")
 
     def setup(self) -> None:
         self.entries: List[Chunk] = []
         self.directory: Optional[Chunk] = None
         self.others_done = False
+        self.conceal = self.opts.conceal
+        self.cover: Optional[Chunk] = None
+        self.rounds, self.seen = 0, None
+        if self.opts.cover and not self.conceal:
+            raise Exception("--zip-cover needs --zip-conceal: only there does its size absorb foreign bytes")
 
     def chunks(self) -> List[Chunk]:
         data = map_file(self.opts.file)
@@ -248,16 +310,22 @@ class ZIP(Format):
             entry = Entry(data, pos)
             pos += len(entry.raw)
             local = data[entry.offset:entry.offset + entry.local_size(data)]
-            # With --zip-first-header the first local file header is pinned to
-            # offset 0, so the output starts with the ZIP signature (PK\x03\x04).
+            # With --zip-first-header (and with --zip-conceal, unless a cover
+            # entry owns byte 0) the first local file header is pinned to offset
+            # 0, so the output starts with the ZIP signature (PK\x03\x04).
             # Otherwise every entry floats and the assembler places it freely.
-            if index == 0 and self.opts.first_header:
+            pin_first = self.opts.first_header or (self.conceal and not self.opts.cover)
+            if index == 0 and pin_first:
                 self.entries.append(Chunk(local, at=0, tag=entry))
             else:
                 self.entries.append(Chunk(local, tag=entry))
         #: Anything between the last record and the end records (a signature).
         self.directory_rest = bytes(data[pos:self.source.end])
-        return list(self.entries)
+        result = list(self.entries)
+        if self.opts.cover:
+            self.cover = make_cover()
+            result.insert(0, self.cover)
+        return result
 
     def wrap(self, layout: Layout) -> List[Chunk]:
         """Build the central directory, whose size depends on the positions.
@@ -265,6 +333,9 @@ class ZIP(Format):
         Sequential formats add their chunks in the first round, so wait for
         the second one to know how long the file gets.
         """
+        if self.conceal:
+            return self._wrap_conceal(layout)
+
         if not self.others_done:
             self.others_done = True
             layout.run_again()
@@ -301,7 +372,76 @@ class ZIP(Format):
         self.directory = Chunk(records + end, window=(-(size + slack), -size))
         return [self.directory]
 
+    def _wrap_conceal(self, layout: Layout) -> List[Chunk]:
+        """Build the whole archive so it covers [0, end) without open gaps:
+        every entry's declared compressed size reaches up to the next entry,
+        so the other formats' bytes (and gap filler) count as that entry's
+        ignored trailing data. The directory ends the file.
+
+        Wait until nobody adds chunks any more (like gzip), so the end is known.
+        """
+        self.rounds += 1
+        count = len(layout.chunks())
+        if self.rounds < 2 or count != self.seen:
+            self.seen = count
+            layout.run_again()
+            return []
+
+        mine = sorted((c for c in layout.chunks() if c.module is self), key=lambda c: c.start)
+        if not mine or mine[0].start != 0:
+            raise Exception("--zip-conceal needs the archive at byte 0, but another format took the start "
+                            "(for example a PNG or an ISO boot sector); it cannot be combined with --zip-conceal")
+        # The directory ends the archive, right behind the last entry and any
+        # foreign bytes before it. A format's small trailer (a PDF xref
+        # pointer) may still follow as the archive comment; finalize() checks
+        # that what ends up behind the directory stays within the comment.
+        directory_start = max(c.end for c in layout.chunks() if c.start >= 0)
+
+        starts = [c.start for c in mine] + [directory_start]
+        for index, chunk in enumerate(mine):
+            entry, span_end = chunk.tag, starts[index + 1]
+            if span_end <= chunk.end:
+                continue  # the next entry follows directly; nothing to swallow
+            if entry.method != DEFLATED:
+                name = bytes(chunk.data[30:30 + struct.unpack_from("<H", chunk.data, 26)[0]])
+                raise Exception(f"--zip-conceal: the stored entry {name.decode(errors='replace')!r} is followed by "
+                                f"{span_end - chunk.end} foreign bytes; only a deflated entry can hide them")
+            extended = span_end - (chunk.start + local_data_offset(chunk))
+            if extended >= LIMIT32:
+                raise Exception("--zip-conceal: more than 4 GiB would have to hide in one entry")
+            entry.conceal(extended)
+            chunk.patch(6, struct.pack("<H", entry.flags))
+            chunk.patch(14, struct.pack("<III", entry.crc, extended, entry.uncompressed & FULL32))
+
+        records = b"".join(chunk.tag.record(chunk.start) for chunk in mine)
+        count = len(mine)
+        self.zip64 = count >= FULL16 or len(records) >= LIMIT32 or directory_start >= LIMIT32
+        self.directory_size = len(records)
+        end = bytearray()
+        if self.zip64:
+            end += EOCD64.pack(EOCD64_SIGNATURE, EOCD64.size - 12, ZIP64_VERSION, ZIP64_VERSION,
+                               0, 0, count, count, len(records), directory_start)
+            end += LOCATOR.pack(LOCATOR_SIGNATURE, 0, directory_start + len(records), 1)
+        self.eocd_at = len(records) + len(end)
+        offset = directory_start if directory_start < LIMIT32 else FULL32
+        end += EOCD.pack(EOCD_SIGNATURE, 0, 0, min(count, FULL16), min(count, FULL16),
+                         len(records), offset, len(self.source.comment))
+        end += self.source.comment
+        self.directory = Chunk(records + bytes(end), at=directory_start)
+        return [self.directory]
+
     def finalize(self, layout: Layout) -> None:
+        if self.conceal:
+            # A format's small trailer may have ended up behind the directory;
+            # it becomes the comment, as long as a strict reader still takes it.
+            trailing = layout.size - self.directory.end
+            if trailing > CONCEAL_TRAILING - len(self.source.comment):
+                raise Exception(
+                    f"--zip-conceal: {trailing} bytes end up behind the directory, but the directory has to end "
+                    f"the file (a strict reader keeps at most {CONCEAL_TRAILING} as the archive comment). Another "
+                    "format needs the end of the file; let it leave the end free, or leave --zip-conceal off.")
+            self.directory.patch(self.eocd_at + 20, struct.pack("<H", len(self.source.comment) + trailing))
+            return
         position = layout.position(self.directory)
         if self.zip64:
             eocd64 = self.directory_size
