@@ -121,8 +121,8 @@ def test_shell_pdf_polyglot(tmp_path):
     data = out.read_bytes()
 
     assert data.startswith(b"#!/bin/bash")
-    # Behind the 64-byte stub, plus room for the empty xref section.
-    assert 64 < header_offset(data) < 100
+    # Behind the 48-byte stub, with room for the empty xref section.
+    assert 48 < header_offset(data) < 100
     ok, report = readers_ok(out)
     assert ok, report
 
@@ -152,7 +152,7 @@ def test_offsets_both_serves_every_reader(tmp_path, variant):
 def test_offsets_for_one_kind_of_reader(tmp_path, offsets, qpdf, gs):
     out = tmp_path / "out.pdf"
     shell_pdf_zip(out, "sample", f"--pdf-offsets={offsets}")
-    assert header_offset(out.read_bytes()) == 64
+    assert header_offset(out.read_bytes()) == 48  # directly behind the shell header
     _, report = readers_ok(out)
     assert f"qpdf={qpdf} " in report and report.strip().endswith(f"gs={gs}")
 

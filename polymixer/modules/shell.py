@@ -5,8 +5,6 @@ from polymixer.chunk import Chunk
 from polymixer.layout import Layout
 from polymixer.module import Format, Options
 
-#: As much as fits into the salt of a TrueCrypt container.
-HEADER_SIZE = 64
 HEADER = b'#!/bin/bash\ntail -c+@OFFSET@ "$0"|bash\nexit\n'
 #: What a header can contain: where the script begins, counted from 1 like ``tail``
 #: does, and how long it is.
@@ -34,8 +32,8 @@ class Shell(Format):
 
         self.text = self._read_header() if self.opts.header_file else HEADER
         self.text = self.text.replace(SIZE, b"%d" % len(script))
-        size = len(self.text.replace(OFFSET, b"9" * DIGITS))
-        self.header = Chunk(bytes(max(size, HEADER_SIZE)), at=0)
+        # No more than that: what follows is free for others.
+        self.header = Chunk(bytes(len(self.text.replace(OFFSET, b"9" * DIGITS))), at=0)
         self.script = Chunk(script)
         return [self.header, self.script]
 

@@ -29,6 +29,20 @@ def test_the_script_knows_its_file(tmp_path, order):
         assert archive.testzip() is None
 
 
+def test_the_header_takes_no_more_than_it_needs(tmp_path):
+    """The rest belongs to others. In a container it is a part of the salt, so it has to be random."""
+    rests = set()
+    for n in range(2):
+        out = tmp_path / str(n)
+        run("-m", "shell", "truecrypt", "-o", str(out), f"--shell-file={SAMPLES / 'sample.sh'}",
+            f"--truecrypt-file={SAMPLES / 'sample.tc'}", "--truecrypt-new-salt", "--truecrypt-password=test")
+        assert header_magic(out.read_bytes()) == b"TRUE"
+        rests.add(out.read_bytes()[48:64])
+        result = subprocess.run(["bash", str(out)], capture_output=True, text=True)
+        assert "Hello from a polymixer polyglot." in result.stdout and not result.stderr
+    assert len(rests) == 2
+
+
 def run_with_header(tmp_path, header: str, script: str, *args, **kwargs) -> tuple:
     (tmp_path / "header").write_text(header)
     (tmp_path / "script").write_text(script)
