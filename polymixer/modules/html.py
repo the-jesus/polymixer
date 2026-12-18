@@ -6,8 +6,9 @@ near the start, the page stays there as it is::
 
     page | <noframes>: foreign bytes
 
-Otherwise a short start comes first, which fits into a TrueCrypt salt. Programs
-ignore the second doctype, and take the attributes of the second ``<html>``::
+Otherwise a short start comes first. If there is not even room for a long doctype,
+it has one that means the same. Programs ignore the second doctype, and take the
+attributes of the second ``<html>``::
 
     <!DOCTYPE html><meta charset=utf-8><noframes>: ... </noframes> | page | <noframes>: ...
 
@@ -25,7 +26,6 @@ from polymixer.files import map_file
 from polymixer.layout import Layout
 from polymixer.module import Format, Options
 
-SALT_SIZE = 64
 OPEN, CLOSE = b"<noframes>", b"</noframes>"
 #: A page may make everything in it visible.
 OPEN_BEHIND = b"<noframes style=display:none!important>"
@@ -61,13 +61,12 @@ class HTML(Format):
 
         head = start[len(BOM):] if start.startswith(BOM) else start
         doctype, charset = self._doctype(head), self._charset(start)
-        self.start = doctype + (b"<meta charset=%s>" % charset if charset else b"")
-        if len(self.start + OPEN) > SALT_SIZE:
-            # Others only differ in the height of images in tables, at most.
-            doctype = b"" if not doctype or OLD_DOCTYPE.search(doctype) else b"<!DOCTYPE html>"
-            self.start = doctype + (b"<meta charset=%s>" % charset if charset else b"")
+        encoding = b"<meta charset=%s>" % charset if charset else b""
+        self.start = doctype + encoding
+        # Others only differ in the height of images in tables, at most.
+        self.short_start = (b"" if not doctype or OLD_DOCTYPE.search(doctype) else b"<!DOCTYPE html>") + encoding
         self.needs_start = bool(charset) and not CHARSET.search(head[:PRESCAN])
-        self.reserved = Chunk(self.start + OPEN, at=0)
+        self.reserved = Chunk(self.short_start + OPEN, at=0)
         return [self.reserved]
 
     def claim(self, layout: Layout) -> List[Chunk]:
@@ -84,6 +83,8 @@ class HTML(Format):
         at = next(begin for begin, end in gaps[1:] if begin + size + len(OPEN_BEHIND) <= end)
         self.close = Chunk(CLOSE, at=at)
         self.behind = Chunk(OPEN_BEHIND, at=at + size)
+        if len(self.start + OPEN) > gaps[0][1]:
+            self.start = self.short_start
         self.reserved = Chunk(self.start + OPEN, at=0)
         return [self.reserved, self.close, Chunk(self.page, at=at + len(CLOSE)), self.behind]
 

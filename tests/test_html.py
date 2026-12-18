@@ -52,7 +52,7 @@ UTF8, HTML5 = b"<meta charset=utf-8>", b"<!DOCTYPE html>"
 @pytest.mark.parametrize("source, start", [
     (PAGE, HTML5 + UTF8),
     (b"<?xml version='1.0'?>\n<!-- <!DOCTYPE x> -->\n" + PAGE, HTML5 + UTF8),
-    (PAGE.replace(HTML5, STRICT), HTML5 + UTF8),  # too long for a salt
+    (PAGE.replace(HTML5, STRICT), HTML5 + UTF8),  # too long
     (PAGE.replace(HTML5, OLD), UTF8),  # browsers behave the same without it
     (PAGE.replace(HTML5, b""), UTF8),
     (b"<html><body>ASCII</body></html>", b""),
@@ -68,6 +68,12 @@ def test_something_near_the_start(tmp_path, source, start):
     assert found == start
     assert page == source.replace(b"\xef\xbb\xbf", b"")
     assert out[64:512] == b"h" * 448
+
+
+@pytest.mark.parametrize("room, start", [(len(STRICT + UTF8) + 10, STRICT + UTF8), (len(STRICT + UTF8) + 9, HTML5 + UTF8)])
+def test_the_doctype_stays_if_there_is_room(tmp_path, room, start):
+    out = mix(PAGE.replace(HTML5, STRICT), tmp_path, Chunk(b"h" * 448, at=room))
+    assert out.startswith(start + b"<noframes>")
 
 
 @pytest.mark.parametrize("source, start", [
