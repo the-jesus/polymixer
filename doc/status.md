@@ -1,6 +1,6 @@
 # Project status and open work
 
-Status: 2026-12-12. This file collects what is not written down elsewhere:
+Status: 2026-12-18. This file collects what is not written down elsewhere:
 the samples, known problems and the work that is still open. The design itself is in `doc/module-system.md`.
 
 ## Setting up a new machine
@@ -25,6 +25,14 @@ In order of priority:
    a cascade cannot be re-salted; the native code only knows AES-XTS.
 3. **New formats:** nothing planned at the moment; see
    `doc/possible-formats.md` for ideas.
+
+### Done: version 0.3.0
+
+Since 0.2.0: the JPEG, `.deb`/ar, gzip and HTML modules, and for ZIP the
+`--zip-conceal`/`--zip-cover` modes that make strict readers (modern
+LibreOffice) open a concealing archive. TrueCrypt can now free the end of
+the file when no backup header is wanted and the password is given, so a
+`.docx` can at the same time be a mountable container.
 
 ### Done: the PNG module, and an extra placement round
 
