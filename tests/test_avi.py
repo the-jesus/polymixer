@@ -22,6 +22,8 @@ from test_iso import assert_same_image
 SAMPLE = SAMPLES / "sample.avi"
 AVI_ARG, ZIP_ARG = f"--avi-file={SAMPLE}", f"--zip-file={SAMPLES / 'sample.zip'}"
 FAR = Chunk(b"x" * 100001, at=64), Chunk(b"trailer", at=-7)
+#: With room for the description, and behind that for the pictures of the first file.
+GAPS = Chunk(b"x" * 100, at=64), Chunk(b"x" * 100, at=500), Chunk(b"x" * 100, at=1300), Chunk(b"trailer", at=-7)
 
 
 class Block(Format):
@@ -138,12 +140,17 @@ def read(data: bytes) -> dict:
 @pytest.mark.parametrize("files, options", [
     (1, {}), (1, {"from_start": True}), (1, {"direct": True}), (3, {}), (3, {"from_start": True}),
 ], ids=["one", "from the start", "direct", "three", "three from the start"])
-def test_all_indexes(tmp_path, files, options):
+@pytest.mark.parametrize("chunks", [FAR, GAPS], ids=["one block", "gaps"])
+def test_all_indexes(tmp_path, files, options, chunks):
     source = build(files, **options)
     (tmp_path / "in").write_bytes(source)
     expected = read(source)
     assert len(expected["chunks"]) == len(expected["indx"]) == 3 * files and len(expected["idx1"]) == 3
-    out = mix(tmp_path / "in", *FAR)
+    out = mix(tmp_path / "in", *chunks)
+    if chunks is GAPS:
+        first = walk(out, 12, 8 + struct.unpack_from("<I", out, 4)[0])
+        names = [out[content:content + 4] if kind == b"LIST" else kind for kind, content, _ in first]
+        assert names == [b"INFO", b"hdrl", b"INFO", b"movi", b"idx1", b"INFO"]
     assert read(out) == expected
     assert (tmp_path / "in").read_bytes() == source
     assert out[12:16] == b"LIST" and out[20:28] == b"INFO\0\0\0\0"
@@ -177,7 +184,7 @@ def test_too_much_for_an_old_index(tmp_path, monkeypatch):
     module.deps.riff.deps.envelope = Envelope()
     module.chunks()
     with pytest.raises(Exception, match="behind 4 GiB"):
-        module._move(2 ** 32 - 100)
+        module._move(lambda position: position + 2 ** 32 - 100)
 
 
 @pytest.mark.parametrize("damage, message", [

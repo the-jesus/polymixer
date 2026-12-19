@@ -130,6 +130,9 @@ def test_live_stream_without_sizes(tmp_path, place):
     assert not segment.known
     _, source_segment, source_elements = parse(source)
     first = source_elements[0].start
+    if place == "spread":  # the first ones are in front of the block
+        assert out.index(source[first:first + 30]) < 100
+        first = next(e for e in source_elements if out.index(source[e.start:e.start + 30]) > 100).start
     assert source[first:] in out
 
 

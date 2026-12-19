@@ -24,7 +24,7 @@ ALPHA = 0x10  # flag in VP8X: there are transparent pixels
 
 
 class WebP(Format):
-    """WebP image; wraps another format's foreign bytes in a JUNK chunk."""
+    """WebP image; wraps another format's foreign bytes in JUNK chunks."""
 
     requires = ("riff",)
 
@@ -43,15 +43,21 @@ class WebP(Format):
         if first.kind == b"VP8X":
             if len(content) != EXTENDED_SIZE - 8:
                 raise Exception(f"{path}: the chunk VP8X has an unknown size")
-            extended, begin = bytes(data[first.begin:first.end]), first.end
+            extended = bytes(data[first.begin:first.end])
+            del parts[0]
         else:
-            extended, begin = self._extended(first.kind, content), first.begin
-        self.rest = data[begin:parts[-1].end]
+            extended = self._extended(first.kind, content)
+        self.pieces, begin = [], None
+        for part in parts:
+            begin = part.begin if begin is None else begin
+            if part.kind != b"ALPH" or part is parts[-1]:  # it has to be directly in front of the image
+                self.pieces.append(data[begin:part.end])
+                begin = None
         self.riff = self.deps.riff.open(self, bytes(data[:HEADER_SIZE]) + extended)
         return self.riff.start
 
     def wrap(self, layout: Layout) -> List[Chunk]:
-        return self.riff.close(layout, self.rest)
+        return self.riff.close(layout, self.pieces)[0]
 
     def _extended(self, kind: bytes, content: bytes) -> bytes:
         """The chunk VP8X for a simple file with this image."""

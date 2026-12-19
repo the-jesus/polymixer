@@ -36,7 +36,8 @@ def walk_riff(data: bytes):
 
 def assert_same_audio(path):
     chunks = walk_riff(path.read_bytes())
-    assert [kind for kind, _, _ in chunks] == [b"JUNK", b"fmt ", b"data"]
+    assert [kind for kind, _, _ in chunks if kind != b"JUNK"] == [b"fmt ", b"data"]
+    assert all(size for kind, size, _ in chunks if kind == b"JUNK")
     assert frames(path) == frames(SAMPLES / "sample.wav")
 
 

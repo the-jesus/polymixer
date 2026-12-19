@@ -2,9 +2,10 @@
 
 A RIFF file has 12 bytes of header with the total size and the kind of file,
 then chunks of type, size and content. Readers skip ``JUNK`` chunks, and this
-is where foreign bytes go::
+is where foreign bytes go. There can be several, with chunks of the source in the
+gaps between::
 
-    RIFF, size, kind | [something short] | JUNK: other formats' bytes | chunk | chunk ...
+    RIFF, size, kind | [something short] | JUNK: foreign bytes | chunk | JUNK | chunk ...
 
 A format uses it like this (``wav.py`` is the shortest example)::
 
@@ -13,15 +14,16 @@ A format uses it like this (``wav.py`` is the shortest example)::
     def chunks(self):
         data = map_file(self.opts.file)
         parts = self.deps.riff.read(data, 0, self.opts.file)
+        self.pieces = [data[part.begin:part.end] for part in parts]
         self.riff = self.deps.riff.open(self, data[:12])
         return self.riff.start
 
     def wrap(self, layout):
-        return self.riff.close(layout, rest)
+        return self.riff.close(layout, self.pieces)[0]
 """
 
 import struct
-from typing import Callable, List, NamedTuple
+from typing import Callable, List, NamedTuple, Sequence, Tuple
 
 from polymixer.chunk import Chunk
 from polymixer.layout import Layout
@@ -58,24 +60,25 @@ class OpenRiff:
         #: Return this from ``chunks()``.
         self.start = [self.header, self.envelope.head]
 
-    def close(self, layout: Layout, rest) -> List[Chunk]:
-        """Wrap the foreign bytes; ``rest`` are the source's chunks behind them.
+    def close(self, layout: Layout, pieces: Sequence[memoryview]) -> Tuple[List[Chunk], List[int]]:
+        """Wrap the foreign bytes, with the source's ``pieces`` between and behind them.
 
-        Call it from ``wrap()`` and return the result. Some programs forget to
-        make the length of the last chunk even; that is corrected.
+        A piece is one chunk of the source, or several that have to stay together.
+        Their length is made even. Call it from ``wrap()``. Returns the chunks for
+        the output, and the position of every piece.
         """
-        tail = self.envelope.close(layout)
-        rest = Chunk(rest, at=self.envelope.end)
-        padding = Chunk(bytes(rest.size % 2), at=self.envelope.end + rest.size)
-        size = self.envelope.end + rest.size + padding.size - 8
+        chunks, places = self.envelope.spread(layout, [len(piece) + len(piece) % 2 for piece in pieces])
+        for piece, at in zip(pieces, places):
+            chunks += [Chunk(piece, at=at), Chunk(bytes(len(piece) % 2), at=at + len(piece))]
+        size = self.envelope.end - 8
         if size > MAX_SIZE:
             raise Exception(f"{self.owner.name}: the file would exceed the format's limit of 4 GiB")
         self.header.patch(4, struct.pack("<I", size))
-        return [*tail, rest, padding]
+        return chunks, places
 
 
 class Riff(Library):
-    """Reads RIFF files and hides foreign bytes in a JUNK chunk."""
+    """Reads RIFF files and hides foreign bytes in JUNK chunks."""
 
     requires = ("envelope",)
 

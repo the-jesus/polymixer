@@ -5,6 +5,11 @@ import zipfile
 import zlib
 
 from conftest import SAMPLES
+from polymixer.assembler import Assembler
+from polymixer.chunk import Chunk
+from polymixer.modules.envelope import Envelope
+from polymixer.modules.png import PNG
+from test_audio import Block
 from test_integration import header_magic, run
 
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -85,6 +90,27 @@ def test_png_module_order_does_not_matter(tmp_path):
     run("-m", "zip", "png", "-o", str(second),
         f"--png-file={SAMPLES / 'sample.png'}", f"--zip-file={SAMPLES / 'sample.zip'}")
     assert first.read_bytes() == second.read_bytes()
+
+
+def chunk(kind: bytes, body: bytes) -> bytes:
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+
+def test_png_chunks_go_into_gaps(tmp_path):
+    """Nothing comes between two IDAT chunks or into a picture of an animation, and IEND is the last one."""
+    parts = [(b"IHDR", bytes(13)), (b"gAMA", bytes(4)), (b"acTL", bytes(8)), (b"fcTL", b"a" * 26), (b"IDAT", b"1" * 40),
+             (b"IDAT", b"2" * 40), (b"fcTL", b"b" * 26), (b"fdAT", b"3" * 40), (b"fdAT", b"4" * 40), (b"tEXt", b"a\0b")]
+    (tmp_path / "in.png").write_bytes(SIGNATURE + b"".join(chunk(*part) for part in (*parts, (b"IEND", b""))) + b"more")
+    module = PNG()
+    module.name, module.opts.file, module.deps.envelope = "png", str(tmp_path / "in.png"), Envelope()
+    foreign = [Chunk(b"x" * 100, at=at) for at in (100, 300, 600, 900)]
+    out = Assembler().assemble([module, Block(*foreign)])
+    chunks, end = walk_png(out)
+    assert [kind for kind, _, _ in chunks] == [
+        b"IHDR", b"gAMA", b"acTL", b"prIv", b"fcTL", b"IDAT", b"IDAT", b"prIv",
+        b"fcTL", b"fdAT", b"fdAT", b"tEXt", b"prIv", b"IEND"]
+    assert [(kind, out[pos + 8:pos + 8 + size]) for kind, size, pos in chunks if kind not in (b"prIv", b"IEND")] == parts
+    assert out[end:] == b"more" and all(out[block.at:block.at + 100] == b"x" * 100 for block in foreign)
 
 
 def test_png_alone_is_rejected():

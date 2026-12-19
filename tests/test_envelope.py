@@ -82,6 +82,20 @@ class Spreading(Boxes):
         return [*chunks, *blocks, Chunk(b".", at=self.envelope.end)]
 
 
+class Divided(Spreading):
+    """One block in parts: "<", then "A" * n, "B" * m, ...; each "<" begins another piece of it."""
+
+    def wrap(self, layout):
+        sizes = [size + (not n) for n, size in enumerate(self.sizes)]
+        chunks, self.places = self.envelope.spread(layout, sizes, apart=[0] + [1] * (len(sizes) - 1))
+        pos = None
+        for n, (size, at) in enumerate(zip(self.sizes, self.places)):
+            head = b"" if at == pos else b"<"
+            chunks.append(Chunk(head + bytes([65 + n]) * size, at=at))
+            pos = at + len(head) + size
+        return [*chunks, Chunk(b".", at=self.envelope.end)]
+
+
 def read_boxes(out: bytes, sizes) -> list:
     """Read the made-up format front to back, as a sequential reader would."""
     assert out[:1] == b"S"
@@ -130,6 +144,51 @@ def test_spread_random(seed):
     out = Assembler().assemble([module, Other(*chunks)])
     assert read_boxes(out, sizes) == module.places
     assert all(out[at:at + len(data)] == data for at, data in copies)
+
+
+def random_chunks(rng, gaps) -> list:
+    chunks, pos = [], 3 + rng.randrange(30)
+    for _ in range(rng.randrange(1, 12)):
+        size = rng.randrange(1, 40)
+        chunks.append(Chunk(bytes([rng.randrange(1, 46)]) * size, at=pos))
+        pos += size + rng.choice(gaps)
+    return chunks
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_a_block_can_be_divided(seed):
+    rng = random.Random(seed)
+    chunks, sizes = random_chunks(rng, [0, 2, 4, 10, 40]), [rng.randrange(1, 12) for _ in range(rng.randrange(1, 15))]
+    copies = [(chunk.at, bytes(chunk.data)) for chunk in chunks]
+    out = Assembler().assemble([Divided(sizes), Other(*chunks)])
+    assert all(out[at:at + len(data)] == data for at, data in copies)
+    expected = b"".join(bytes([65 + n]) * size for n, size in enumerate(sizes))
+    pos, found = 1, b""
+    while out[pos:pos + 1] != b".":
+        if out[pos:pos + 1] == b"<":
+            pos += 1
+            assert expected[len(found)] == out[pos]  # there is something behind every head
+            while expected[len(found):len(found) + 1] == out[pos:pos + 1]:
+                found += out[pos:pos + 1]
+                pos += 1
+        else:
+            size, = struct.unpack_from(">H", out, pos)
+            assert out[pos + 2 + size] == sum(out[pos + 2:pos + 2 + size]) % 256
+            pos += 3 + size
+    assert found == expected
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_several_envelopes_if_one_is_too_small(seed):
+    """Each gap has room for a border, and there is always one that is close enough."""
+    rng = random.Random(seed)
+    chunks = random_chunks(rng, [3, 4, 10, 40])
+    copies, sizes = [(chunk.at, bytes(chunk.data)) for chunk in chunks], [rng.randrange(3, 20) for _ in range(3)]
+    module = Spreading(sizes, max_content=80)
+    out = Assembler().assemble([module, Other(*chunks)])
+    assert read_boxes(out, sizes) == module.places
+    assert all(out[at:at + len(data)] == data for at, data in copies)
+    assert all(envelope.content_end - envelope.content_begin <= 80 for envelope in module.envelope.all)
 
 
 @pytest.mark.parametrize("seed", range(20))

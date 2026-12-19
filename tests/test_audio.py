@@ -72,8 +72,10 @@ def read_mp3(data: bytes) -> tuple:
         frames.append((kind, data[pos + 10:pos + 10 + length], flags))
         pos += 10 + length
     assert pos == end
-    assert frames[0][0] == b"XDAT" and b"\xff\xfb\xe0" * 1000 in frames[0][1]
-    return version, frames[1:], data[end:]
+    ours = b"".join(content for kind, content, _ in frames if kind == b"XDAT")
+    assert b"\xff\xfb\xe0" * 1000 in ours and b"x" * 100001 in ours
+    assert all(content for _, content, _ in frames)  # a frame has at least one byte
+    return version, [frame for frame in frames if frame[0] != b"XDAT"], data[end:]
 
 
 TITLE = (b"TIT2", b"\0Title", 0)
@@ -147,9 +149,52 @@ def test_flac_blocks(tmp_path, more):
     (tmp_path / "in").write_bytes(source)
     out = mix(FLAC, tmp_path / "in", *FAR)
     blocks, rest = read_flac(out)
-    assert blocks[0] == (0, info) and blocks[2:] == more
-    assert blocks[1][0] == 2 and out.index(blocks[1][1]) + 4 == 50
+    assert blocks[0] == (0, info) and [found for found in blocks[1:] if found[0] != 2] == more
+    ours = b"".join(content for kind, content in blocks if kind == 2)
+    assert all(bytes(chunk.data) in ours for chunk in FAR[:2])
     assert rest == audio + b"trailer"
+
+
+@pytest.mark.parametrize("chunks, order", [
+    ((Chunk(b"x" * 1000, at=50), Chunk(b"y" * 1000, at=1300)), [0, 2, 3, 4, 2]),  # ours is the last one
+    ((Chunk(b"x" * 1000, at=50), Chunk(b"y" * 1000, at=1200)), [0, 2, 3, 2, 4]),
+    ((Chunk(b"x" * 1000, at=400), Chunk(b"trailer", at=-7)), [0, 3, 4, 2]),
+    ((Chunk(b"x" * 1000, at=50),), [0, 2, 3, 4]),
+])
+def test_flac_metadata_goes_into_gaps(tmp_path, chunks, order):
+    """Only the last block may say that the audio follows."""
+    source = b"fLaC" + block(0, bytes(34)) + block(3, b"s" * 100) + block(4, b"t" * 100, True) + b"\xff\xf8audio"
+    (tmp_path / "in").write_bytes(source)
+    blocks, rest = read_flac(mix(FLAC, tmp_path / "in", *chunks))
+    assert [kind for kind, _ in blocks] == order
+    assert dict(blocks)[3] == b"s" * 100 and dict(blocks)[4] == b"t" * 100
+    assert rest.startswith(b"\xff\xf8audio")
+
+
+def test_flac_can_hide_more_than_a_block_contains(tmp_path):
+    """Chunks that may be anywhere leave room for the heads, also if the first ones are fixed."""
+    large = [Chunk(bytes([n]) * 5_000_001, align=1 + n % 3) for n in range(1, 12)]
+    fixed = [Chunk(b"f" * 16_000_000, at=100), Chunk(b"g" * 16_000_000, at=16_000_200)]
+    out = mix(FLAC, SAMPLES / "sample.flac", *fixed, *large, Chunk(b"trailer", at=-7))
+    blocks, rest = read_flac(out)
+    ours = [content for kind, content in blocks if kind == 2]
+    assert 6 <= len(ours) <= 9
+    for chunk in (*fixed, *large):
+        assert sum(bytes(chunk.data) in content for content in ours) == 1
+    original, audio = read_flac((SAMPLES / "sample.flac").read_bytes())
+    assert [found for found in blocks if found[0] != 2] == original
+    assert rest == audio + b"trailer"
+    # What is lost at the end of a block is less than the next chunk.
+    assert len(out) < sum(chunk.size for chunk in (*fixed, *large)) + 5_000_100 * (len(ours) - 2)
+
+
+def test_mp3_frames_go_into_gaps(tmp_path):
+    frames = [(b"TIT2", b"\0Title", 0), (b"APIC", b"\0picture" * 56, 0), (b"TALB", b"\0Album", 0)]
+    (tmp_path / "in").write_bytes(tag(3, b"".join(frame(3, *item[:2]) for item in frames)) + AUDIO)
+    gaps = Chunk(b"\xff\xfb\xe0" * 1000, at=64), Chunk(b"x" * 100001, at=3534), Chunk(b"y" * 10, at=103635)
+    out = mix(MP3, tmp_path / "in", *gaps)
+    assert read_mp3(out) == (3, frames, AUDIO)
+    assert out.index(b"Title") < 64 and 3064 <= out.index(b"APIC") < 3534 and 103535 <= out.index(b"TALB") < 103635
 
 
 # -- both -----------------------------------------------------------------------

@@ -10,7 +10,8 @@ them without a word::
 
 Our frame comes first, so header and frame head fit into a TrueCrypt salt. The
 other frames of the source follow in the same tag, because most programs only
-read the first one.
+read the first one. If there are gaps between the other formats' bytes, they go there,
+and more frames of ours follow. The audio has to come last.
 """
 
 import struct
@@ -51,7 +52,7 @@ class MP3(Format):
 
     def chunks(self) -> List[Chunk]:
         self.data = map_file(self.opts.file)
-        self.version, self.frames, begin = 3, b"", 0
+        self.version, self.frames, begin = 3, [], 0
         if self.data[:3] == b"ID3":
             begin = self._read_tag()
         audio = self._skip_tags(begin)
@@ -63,24 +64,26 @@ class MP3(Format):
             print(f"Warning: {self.opts.file} has an APE tag at its end. Programs may not find it any more if "
                   "another format adds something behind it.", file=sys.stderr)
 
-        head_size = len(self._head(0))
+        self.header = Chunk(TAG_HEADER.pack(b"ID3", self.version, 0, 0, bytes(4)), at=0)
         self.envelope = self.deps.envelope.open(
-            self, at=0, head_size=head_size, head=self._head,
-            max_content=MAX_SIZE + TAG_HEADER.size - head_size - len(self.frames),
+            self, at=TAG_HEADER.size, head_size=FRAME_HEADER.size, head=self._head,
+            max_content=MAX_SIZE - FRAME_HEADER.size - sum(map(len, self.frames)),
         )
-        return [self.envelope.head]
+        return [self.header, self.envelope.head]
 
     def wrap(self, layout: Layout) -> List[Chunk]:
-        chunks = self.envelope.close(layout)
-        frames = Chunk(self.frames, at=self.envelope.end)
-        return [*chunks, frames, Chunk(self.rest, at=self.envelope.end + frames.size)]
+        chunks, places = self.envelope.spread(layout, [len(frame) for frame in self.frames])
+        size = self.envelope.end - TAG_HEADER.size
+        if size > MAX_SIZE:
+            raise Exception(f"{self.name}: an ID3 tag would need {size} bytes for the other modules' data, but it "
+                            f"can have at most {MAX_SIZE}")
+        self.header.patch(6, number(size))
+        chunks += [Chunk(frame, at=at) for frame, at in zip(self.frames, places)]
+        return [*chunks, Chunk(self.rest, at=self.envelope.end)]
 
     def _head(self, size: int) -> bytes:
-        """The start of the tag and of our frame, with ``size`` foreign bytes."""
-        total = FRAME_HEADER.size + size + len(self.frames)
-        frame_size = number(size) if self.version == 4 else struct.pack(">I", size)
-        return (TAG_HEADER.pack(b"ID3", self.version, 0, 0, number(total))
-                + FRAME_HEADER.pack(OURS, frame_size, bytes(2)))
+        """The start of our frame, with ``size`` foreign bytes."""
+        return FRAME_HEADER.pack(OURS, number(size) if self.version == 4 else struct.pack(">I", size), bytes(2))
 
     # -- reading ------------------------------------------------------------
 
@@ -107,7 +110,7 @@ class MP3(Format):
         if flags & EXTENDED and len(body) >= 4:
             body = body[value_of(body) if version == 4 else 4 + int.from_bytes(body[:4], "big"):]
 
-        frames, pos = bytearray(), 0
+        frames, pos = [], 0
         while pos + FRAME_HEADER.size <= len(body) and body[pos]:
             size = value_of(body[pos + 4:]) if version == 4 else int.from_bytes(body[pos + 4:pos + 8], "big")
             following = pos + FRAME_HEADER.size + size
@@ -118,9 +121,9 @@ class MP3(Format):
             frame = bytearray(body[pos:following])
             if version == 4 and flags & UNSYNC:
                 frame[9] |= FRAME_UNSYNC
-            frames += frame
+            frames.append(bytes(frame))
             pos = following
-        self.version, self.frames = version, bytes(frames)
+        self.version, self.frames = version, frames
         return end
 
     def _skip_tags(self, pos: int) -> int:
@@ -138,16 +141,16 @@ class MP3(Format):
                 or head >> 12 & 15 == 15 or head >> 10 & 3 == 3:
             raise Exception(f"{self.opts.file} is not an MP3 file")
 
-    def _old_tag(self) -> bytes:
+    def _old_tag(self) -> List[bytes]:
         """The tag at the end of the source as frames. It has to be the last thing
         in a file, so programs would not find it any more."""
         if len(self.data) < OLD_TAG.size or self.data[-OLD_TAG.size:][:3] != b"TAG":
-            return b""
+            return []
         _, title, artist, album, year, comment, genre = OLD_TAG.unpack(self.data[-OLD_TAG.size:])
         track = b""
         if not comment[28] and comment[29]:
             track, comment = b"%d" % comment[29], comment[:28]
-        frames = b""
+        frames = []
         for kind, text, start in ((b"TIT2", title, b"\0"), (b"TPE1", artist, b"\0"), (b"TALB", album, b"\0"),
                                   (b"TYER", year, b"\0"), (b"TRCK", track, b"\0"),
                                   (b"TCON", b"(%d)" % genre if genre != 255 else b"", b"\0"),
@@ -155,5 +158,5 @@ class MP3(Format):
             text = text.split(b"\0")[0].rstrip(b" ")
             if text:
                 content = start + text
-                frames += FRAME_HEADER.pack(kind, struct.pack(">I", len(content)), bytes(2)) + content
+                frames.append(FRAME_HEADER.pack(kind, struct.pack(">I", len(content)), bytes(2)) + content)
         return frames

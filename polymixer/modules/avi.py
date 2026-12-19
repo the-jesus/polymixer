@@ -1,17 +1,20 @@
-"""AVI video; an INFO list hides another format's bytes.
+"""AVI video; INFO lists hide another format's bytes.
 
 ::
 
     RIFF, size, AVI | LIST INFO: other formats' bytes | LIST hdrl: description
                     | LIST movi: pictures, sound | idx1: index
 
+The parts of the source go into gaps between the other formats' bytes if they fit,
+with another INFO list behind them. ``movi`` is one part, together with ``idx1``,
+because GStreamer expects that directly behind it.
+
 ``JUNK`` is not suitable here: in front of the description, ffmpeg takes one of
 more than 1 MB for damage, and GStreamer accepts nothing but ``JUNK`` and lists.
 All of them skip a list with general information (title, author), and in it an
 entry without a type.
 
-Everything behind our chunk moves by the same distance. Most numbers in an AVI
-file are relative, but not all:
+Most numbers in an AVI file are relative, but not all:
 
 - ``idx1`` may count from the start of ``movi`` or from that of the file; there
   are programs for both.
@@ -21,7 +24,8 @@ file are relative, but not all:
 """
 
 import struct
-from typing import Iterator, List
+from bisect import bisect_right
+from typing import Callable, Iterator, List
 
 from polymixer.chunk import Chunk
 from polymixer.files import map_file
@@ -46,7 +50,7 @@ def info(size: int) -> bytes:
 
 
 class AVI(Format):
-    """AVI video; wraps another format's foreign bytes in an INFO list."""
+    """AVI video; wraps another format's foreign bytes in INFO lists."""
 
     requires = ("riff",)
 
@@ -64,6 +68,7 @@ class AVI(Format):
             raise Exception(f"{path} contains no video{REPAIR}")
         self.old_index = next((part for part in parts if part.kind == b"idx1"), None)
 
+        self.pieces = self._pieces(parts)
         self.first_end = self.end = parts[-1].end
         pos = self.end + self.end % 2
         while bytes(data[pos:pos + 4]) == b"RIFF" and data[pos + 8:pos + 12] == b"AVIX":
@@ -76,12 +81,31 @@ class AVI(Format):
         return self.riff.start
 
     def wrap(self, layout: Layout) -> List[Chunk]:
-        chunks = self.riff.close(layout, self.data[HEADER_SIZE:self.first_end])
-        # The content is mapped from the source, so this changes it there (in memory).
-        self._move(self.riff.envelope.end - HEADER_SIZE)
+        chunks, places = self.riff.close(layout, [self.data[begin:end] for begin, end in self.pieces])
+        old = [begin for begin, _ in self.pieces]
         if self.end > self.first_end:
-            chunks.append(Chunk(self.data[self.first_end:self.end], at=chunks[-1].at + chunks[-1].size))
+            old.append(self.first_end)
+            places.append(self.riff.envelope.end)
+            chunks.append(Chunk(self.data[self.first_end:self.end], at=places[-1]))
+
+        def moved(position: int) -> int:
+            index = max(bisect_right(old, position) - 1, 0)
+            return position - old[index] + places[index]
+
+        # The content is mapped from the source, so this changes it there (in memory).
+        self._move(moved)
         return chunks
+
+    def _pieces(self, parts) -> List[tuple]:
+        """``(begin, end)`` of what has to stay together in the first RIFF file."""
+        pieces = []
+        stop = max(self.video.end, self.old_index.end if self.old_index else 0)
+        for part in parts:
+            if self.video.begin < part.begin < stop:
+                pieces[-1] = self.video.begin, part.end
+            else:
+                pieces.append((part.begin, part.end))
+        return pieces
 
     def _list(self, parts, kind: bytes):
         """The first ``LIST`` of this kind."""
@@ -90,17 +114,19 @@ class AVI(Format):
 
     # -- positions ----------------------------------------------------------
 
-    def _move(self, distance: int) -> None:
+    def _move(self, moved: Callable[[int], int]) -> None:
+        """Pass every position in the file through ``moved``."""
         for at in list(self._long_positions()):
             value, = struct.unpack_from("<Q", self.data, at)
-            struct.pack_into("<Q", self.data, at, value + distance)
+            struct.pack_into("<Q", self.data, at, moved(value))
         if self.old_index and self._counts_from_start():
             begin, end = self.old_index.content, self.old_index.end
             for at in range(begin, end - OLD_ENTRY.size + 1, OLD_ENTRY.size):
                 kind, flags, position, size = OLD_ENTRY.unpack_from(self.data, at)
-                if position + distance >= 2 ** 32:
+                position = moved(position)
+                if position >= 2 ** 32:
                     raise Exception(f"{self.name}: the index cannot refer to anything behind 4 GiB")
-                OLD_ENTRY.pack_into(self.data, at, kind, flags, position + distance, size)
+                OLD_ENTRY.pack_into(self.data, at, kind, flags, position, size)
 
     def _long_positions(self) -> Iterator[int]:
         """Where there are positions with 64 bits."""

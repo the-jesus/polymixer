@@ -73,7 +73,7 @@ def lossless(width, height, alpha):
 ])
 def test_a_simple_file_is_extended(tmp_path, image, flags, size):
     (tmp_path / "in").write_bytes(riff(image))
-    out = mix(tmp_path / "in", Chunk(b"x" * 1001, at=64), Chunk(b"trailer", at=-7))
+    out = mix(tmp_path / "in", Chunk(b"x" * 1001, at=40), Chunk(b"trailer", at=-7))
     (kind, extended), junk, rest = walk(out)
     assert kind == b"VP8X" and extended[:4] == bytes([flags, 0, 0, 0])
     assert tuple(int.from_bytes(extended[n:n + 3], "little") + 1 for n in (4, 7)) == size
@@ -87,7 +87,20 @@ def test_an_extended_file_stays_as_it_is(tmp_path):
              (b"EXIF", b"MM\0*"), (b"XMP ", b"<x/>!")]
     (tmp_path / "in").write_bytes(riff(*parts))
     out = walk(mix(tmp_path / "in", Chunk(b"x" * 1001, at=64)))
-    assert out[0] == parts[0] and out[2:] == parts[1:]
+    assert out[0] == parts[0] and [part for part in out if part[0] != b"JUNK"] == parts
+    assert [part[0] for part in out].count(b"JUNK") == 1
+
+
+def test_chunks_go_into_gaps(tmp_path):
+    """But nothing comes between an image and its transparency."""
+    parts = [(b"VP8X", bytes([0x10]) + bytes(9)), (b"ICCP", b"profile"), (b"ALPH", b"alpha" * 11), (b"VP8 ", LOSSY * 5),
+             (b"EXIF", b"MM\0*"), (b"XMP ", b"<x/>!")]
+    (tmp_path / "in").write_bytes(riff(*parts))
+    # The first gap is large enough for ALPH, the second one for both.
+    out = mix(tmp_path / "in", *(Chunk(b"x" * 100, at=at) for at in (64, 250, 600, 900)))
+    kinds = [kind for kind, _ in walk(out)]
+    assert kinds == [b"VP8X", b"ICCP", b"JUNK", b"ALPH", b"VP8 ", b"EXIF", b"XMP ", b"JUNK"]
+    assert [part for part in walk(out) if part[0] != b"JUNK"] == parts
 
 
 @pytest.mark.parametrize("order", [("webp", "truecrypt", "iso", "zip", "pdf"), ("pdf", "zip", "iso", "truecrypt", "webp")])
@@ -97,7 +110,7 @@ def test_five_formats_in_one_file(tmp_path, order):
         f"--iso-file={SAMPLES / 'sample.iso'}", f"--truecrypt-file={SAMPLES / 'sample.tc'}",
         "--truecrypt-new-salt", "--truecrypt-password=test")
     data = out.read_bytes()
-    assert walk(data)[2:] == walk(SAMPLE.read_bytes())
+    assert [part for part in walk(data) if part[0] not in (b"JUNK", b"VP8X")] == walk(SAMPLE.read_bytes())
     assert header_magic(data) == b"TRUE"
     assert_same_image(data, (SAMPLES / "sample.iso").read_bytes())
     with zipfile.ZipFile(out) as archive:

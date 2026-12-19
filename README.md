@@ -137,14 +137,35 @@ doubles as the ZIP archive comment.
 - `zipinfo -l` shows a compressed size larger than the uncompressed one, and **7-Zip** warns about "data
   after the end of the payload data" (but still extracts). Other tools accept it silently.
 
+## PNG notes
+- Animations (APNG) work in browsers. ffmpeg only recognises one if its first picture is in the
+  first 2 KB or so, and reads a still image otherwise; `ffmpeg -f apng -i FILE` helps.
+
 ## WAV notes
 - Classic WAV files up to 4 GiB in total, with any sample format. RF64 is not
   supported.
 
+## Media files in gaps
+If there are gaps between the other formats' bytes, e.g. the bad blocks of a container or the 32 KiB in front of
+an ISO image, parts of a PNG, WAV, WebP, AVI, FLAC, MP3, MP4, MKV or WebM file go there, and the output gets smaller.
+How large a gap has to be depends on what cannot be divided:
+
+| Format | Cannot be divided | Always behind the other formats |
+|---|---|---|
+| MP4, MOV | a chunk (usually less than a second of audio or video), the index `moov`; a file with fragments: each of them; with the index `sidx` (DASH): everything behind that | nothing |
+| MKV, WebM | a cluster (a few seconds) | nothing |
+| PNG, WebP | an image, or one picture of an animation | nothing |
+| WAV | the sound | nothing |
+| AVI | the video | further parts of files of more than 1 GiB |
+| FLAC, MP3 | title, cover, ... | the audio |
+
+Everything keeps its order, so a part that does not fit also keeps back what follows it.
+
 ## MP3 and FLAC notes
-- The other formats are in the ID3 tag of an MP3 file (up to 256 MB), or in a
-  metadata block of a FLAC file (up to 16 MB). For more, put the audio into an
-  MKA file and use the module `mkv`: `ffmpeg -i in.flac -c copy out.mka`.
+- The other formats are in the ID3 tag of an MP3 file (up to 256 MB in total), or in
+  metadata blocks of a FLAC file. Such a block contains at most 16 MB, so no part of another format that
+  cannot be divided may be larger, e.g. an encrypted container without bad blocks. For more, put the audio
+  into an MKA file and use the module `mkv`: `ffmpeg -i in.flac -c copy out.mka`.
 - Title, cover and so on are kept. If an MP3 file has only the old tag at its end
   (ID3v1), it becomes a new one at the start.
 - What other formats have at the end of the file comes behind the audio. Some

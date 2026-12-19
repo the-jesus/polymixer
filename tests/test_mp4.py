@@ -4,6 +4,7 @@ Most do not need a player: they follow the offset tables of the output and
 compare what they point to with the source.
 """
 
+import random
 import shutil
 import struct
 import subprocess
@@ -89,10 +90,63 @@ def test_offsets_follow_the_data(tmp_path, monkeypatch, arrange, limit, kind):
 
     # The chain of boxes covers the file; the trailer is inside the last one.
     boxes = list(walk(out, 0, len(out)))
-    assert [boxes[0].kind, boxes[1].kind] == [b"ftyp", b"free"]
-    assert boxes[1].start <= 100 and boxes[1].end >= 5100
+    assert boxes[0].kind == b"ftyp"
+    assert any(b.kind == b"free" and b.content <= 100 and b.end >= 5100 for b in boxes)
     assert boxes[-1].kind == b"free" and boxes[-1].open_end
     assert out[boxes[-1].content:] == b"trailer"
+
+
+def contents(data: bytes, path) -> list:
+    """Every piece of audio and video that the tables describe."""
+    path.write_bytes(data)
+    module = MP4()
+    module.opts.file, module.deps.envelope = str(path), Envelope()
+    module.chunks()
+    return [data[offset:offset + size] for b in module.boxes if b.kind == b"moov" for offset, size in module._chunks_of(b)]
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_the_video_is_divided(tmp_path, monkeypatch, seed):
+    rng = random.Random(seed)
+    if seed % 3 == 0:
+        monkeypatch.setattr(mp4_module, "LIMIT32", 2000)
+    source = (moov_first if seed % 2 else bytes)(SAMPLE.read_bytes())
+    (tmp_path / "in").write_bytes(source)
+    foreign, pos = [], 64
+    for _ in range(rng.randrange(1, 15)):
+        foreign.append(Chunk(b"x" * rng.randrange(1, 500), at=pos))
+        pos += foreign[-1].size + rng.choice((0, 20, 100, 300, 600, 1500, 6000))
+    out = mix(tmp_path / "in", Block(*foreign, Chunk(b"trailer", at=-7)))
+    expected = contents(source, tmp_path / "in")
+    assert len(expected) > 10 and contents(out, tmp_path / "out") == expected
+    boxes = list(walk(out, 0, len(out)))
+    for block in foreign:
+        assert any(b.kind == b"free" and b.content <= block.at and block.at + block.size <= b.end for b in boxes)
+    assert sum(b.end - b.content for b in boxes if b.kind == b"mdat") == sum(map(len, expected))
+
+
+def test_the_video_fits_into_small_gaps(tmp_path):
+    """No gap is large enough for all of it."""
+    foreign = [Chunk(b"x" * 100, at=64 + n * 2100) for n in range(6)]
+    out = mix(SAMPLE, Block(*foreign))
+    assert [b.kind for b in walk(out, 0, len(out))].count(b"mdat") >= 3
+    assert len(out) == foreign[-1].at + 100 + 8  # everything is in front of the last one
+    assert contents(out, tmp_path / "out") == contents(SAMPLE.read_bytes(), tmp_path / "in")
+
+
+def test_chunks_that_overlap_stay_together(tmp_path):
+    """An edited file can use the same sound twice."""
+    def track(chunks):
+        sizes = struct.pack(f">III{len(chunks)}I", 0, 0, len(chunks), *(size for _, size in chunks))
+        offsets = struct.pack(f">II{len(chunks)}I", 0, len(chunks), *(32 + at for at, _ in chunks))
+        return box(b"trak", box(b"mdia", box(b"minf", box(b"stbl", box(b"stsc", struct.pack(">IIIII", 0, 1, 1, 1, 1))
+                                                          + box(b"stsz", sizes) + box(b"stco", offsets)))))
+    source = box(b"ftyp", b"isom" * 4) + box(b"mdat", bytes(range(200)))
+    source += box(b"moov", track([(0, 50), (50, 50), (100, 100)]) + track([(20, 50), (150, 10)]))
+    (tmp_path / "in").write_bytes(source)
+    out = mix(tmp_path / "in", Block(*(Chunk(b"x" * 10, at=40 + n * 150) for n in range(8))))
+    assert contents(out, tmp_path / "out") == contents(source, tmp_path / "in")
+    assert [b.end - b.content for b in walk(out, 0, len(out)) if b.kind == b"mdat"] == [100, 100]
 
 
 def test_co64_input(tmp_path, monkeypatch):

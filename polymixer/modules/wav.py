@@ -1,8 +1,9 @@
-"""WAV audio; a JUNK chunk hides another format's bytes.
+"""WAV audio; JUNK chunks hide another format's bytes.
 
-Ours comes first, in front of even ``fmt``, as in files that reserve space for
+The first of them comes first, in front of even ``fmt``, as in files that reserve space for
 a later switch to RF64. That way its content always starts at byte 20, however
-long ``fmt`` is, so RIFF header and chunk head fit into a TrueCrypt salt.
+long ``fmt`` is, so RIFF header and chunk head fit into a TrueCrypt salt. The sound is
+one chunk, so it only goes into a gap between the other formats' bytes if it fits there.
 
 WAV is *sequential*, see ``doc/module-system.md`` section 8; the ``riff`` and
 ``envelope`` libraries do the wrapping.
@@ -20,7 +21,7 @@ REPAIR = "; was it written to a pipe? 'ffmpeg -i in.wav -c copy out.wav' repairs
 
 
 class WAV(Format):
-    """WAV audio; wraps another format's foreign bytes in a JUNK chunk."""
+    """WAV audio; wraps another format's foreign bytes in JUNK chunks."""
 
     requires = ("riff",)
 
@@ -34,9 +35,9 @@ class WAV(Format):
         parts = self.deps.riff.read(data, 0, path, REPAIR)
         if not {b"fmt ", b"data"} <= {part.kind for part in parts}:
             raise Exception(f"{path}: no 'fmt ' or 'data' chunk found")
-        self.rest = data[HEADER_SIZE:parts[-1].end]
+        self.pieces = [data[part.begin:part.end] for part in parts]
         self.riff = self.deps.riff.open(self, data[:HEADER_SIZE])
         return self.riff.start
 
     def wrap(self, layout: Layout) -> List[Chunk]:
-        return self.riff.close(layout, self.rest)
+        return self.riff.close(layout, self.pieces)[0]

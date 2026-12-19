@@ -293,7 +293,7 @@ finds its salt, header and data where it expects them.
    | RIFF/WAV, WebP | 8 B | – | 4 GiB | padded to an even length |
    | AVI | 20 B | – | 4 GiB | an `INFO` list, because ffmpeg refuses a large `JUNK` in front |
    | MP3 | 20 B | – | 256 MiB | a frame in the ID3 tag |
-   | FLAC | 8 B | – | 16 MiB | a metadata block |
+   | FLAC | 8 B | – | 16 MiB | a metadata block; several if there is more |
    | MP4 | 8 B | – | 4 GiB (64-bit size: more) | |
    | ar (.deb) | 60 B | – | 9.3 GiB | even length; the file has to end with a member |
    | HTML | 10 B | 11 B | – | a `<noframes>` element; need not end at the end of the file |
@@ -341,10 +341,11 @@ class PNG(Format):
 
 The library (`polymixer/modules/envelope.py`) is used by `png`, `riff` (for `wav`, `webp` and `avi`), `mp3`, `flac`, `mp4`,
 `mkv`, `tar`, `ar`, `zstd` and the stealth mode of `pdf`. `close` makes one envelope that spans all foreign bytes; `spread` makes
-several, with the format's own blocks in the gaps between (point 3). The last
-five use `spread`. `png` and `wav` could as well, but their main block (all
-`IDAT` chunks, `data`) cannot be divided and seldom fits into a gap. For `mp4`,
-the offset tables would have to follow each block.
+several, with the format's own blocks in the gaps between (point 3). All of them
+use it. If blocks fit in front of all foreign bytes, they come first. `mp4` even divides
+its main block (`mdat`); each piece needs a head of its own unless it follows the previous
+one (`apart`). If an envelope would be larger than `max_content`, both functions add more
+of them where there is room for a head. `flac` reserves such places in `claim()`.
 
 ## 9. Cleanup along the way
 
